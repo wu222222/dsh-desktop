@@ -1,0 +1,5 @@
+export { name, inject, Config, apply } from './plugin.js'
+export { bootDesktopHost, appendBootError, type BootDesktopOptions, type BootedHost } from './boot.js'
+export { setBridge, getBridge } from './bridge-slot.js'
+export { createStdioBridge } from './bridge-stdio.js'
+export { createPortBridge } from './bridge-port.js'

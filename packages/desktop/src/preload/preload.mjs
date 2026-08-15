@@ -1,0 +1,20 @@
+/**
+ * Preload whitelist — the ONLY surface the renderer gets. Keep it tiny:
+ * one event subscription, the M0 command set. (contextIsolation stays on.)
+ */
+import { contextBridge, ipcRenderer } from 'electron'
+
+contextBridge.exposeInMainWorld('dshcc', {
+  /** Subscribe to host envelopes; returns an unsubscribe function. */
+  onEvent(callback) {
+    const listener = (_event, envelope) => callback(envelope)
+    ipcRenderer.on('dsh-cc:host', listener)
+    return () => ipcRenderer.removeListener('dsh-cc:host', listener)
+  },
+  send(text) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'send', text })
+  },
+  cancel() {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'cancel' })
+  },
+})

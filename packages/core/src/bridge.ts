@@ -1,0 +1,74 @@
+/**
+ * dsh-cc bridge protocol — the single contract between the Agent Host (the
+ * process running the DSH cordis tree) and any UI surface.
+ *
+ * Design rules:
+ * - Every envelope is JSON-serializable: it crosses stdio JSON lines
+ *   (headless nail) and Electron MessagePorts (utilityProcess worker)
+ *   unchanged.
+ * - Host→UI is an append-only event stream; UI→Host is fire-and-forget
+ *   commands. Consumers rebuild their own state (the M1 core reducer does
+ *   this once, both renderers consume it).
+ * - `v` is the protocol version; bump on any breaking shape change.
+ * - `session/event` envelopes carry DSH session events VERBATIM — the wire
+ *   shape is the persistence-artifact shape, plain JSON by DSH contract.
+ *   Derivation into transcript rows is consumer-side view-model work (M1),
+ *   never host-side.
+ */
+
+/** Raw DSH session event forwarded verbatim (type is always present on the
+ * DSH event records: user/message, assistant/chunk, assistant/message,
+ * tool/call, tool/result, turn/start, turn/end, request/header,
+ * session/title, todo/write, activity/status, …). */
+export type SessionEventWire = Record<string, unknown> & { type: string }
+
+/** Host → UI envelopes. */
+export type HostEvent =
+  | {
+      v: 1
+      type: 'hello'
+      host: string
+      pid: number
+      nodeVersion: string
+      electron: boolean
+      dshHome: string
+      sessionsRoot: string
+    }
+  | { v: 1; type: 'session/attached'; sessionId: string; resumed: boolean; cwd: string }
+  | { v: 1; type: 'session/event'; sessionId: string; event: SessionEventWire }
+  | { v: 1; type: 'agent/status'; sessionId: string; status: string }
+  | { v: 1; type: 'error'; where: string; message: string; detail?: string }
+
+/** UI → Host commands (M0 surface; grows with the TUI command set in M3). */
+export type UiCommand =
+  | { v: 1; type: 'send'; text: string }
+  | { v: 1; type: 'cancel' }
+  | { v: 1; type: 'shutdown' }
+
+/** Bidirectional transport seam. Implemented by the stdio JSON-lines bridge
+ * (headless nail), the Electron MessagePort bridge (utilityProcess worker),
+ * and the in-process bridge (tests). */
+export interface Bridge {
+  emit(event: HostEvent): void
+  onCommand(handler: (command: UiCommand) => void): void
+  /** Release the transport; idempotent. */
+  close(): void
+}
+
+/**
+ * Round-trip an unknown DSH event through JSON so the wire contract holds
+ * even if a future event record carries a non-serializable field (it is
+ * dropped rather than crashing the transport). Returns undefined for
+ * payloads without a string `type` — consumers skip those silently.
+ */
+export function toWireEvent(event: unknown): SessionEventWire | undefined {
+  try {
+    const round = JSON.parse(JSON.stringify(event)) as SessionEventWire | null
+    if (round !== null && typeof round === 'object' && typeof round.type === 'string') {
+      return round
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}

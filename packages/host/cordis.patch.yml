@@ -1,0 +1,103 @@
+# The dsh-cc-desktop bundle patch: the headless desktop-host front door over
+# the dsh-base layer. Adapted from dsh-cc-tui's cordis.patch.yml — identical
+# runtime semantics (persona / llm / sandbox / approval / compact /
+# persistence), minus everything terminal-shaped.
+#
+# SESSION INTEROP WITH THE TUI: the SQLite session store path is IDENTICAL
+# to dsh-cc-tui's (DSH_CC_SESSION_ROOT ?? ~/.dsh-cc/sessions.sqlite), so a
+# session started in the desktop app is resumable from `dsh-cc --resume`
+# and vice versa. Do not change the default path without a migration story.
+#
+# Escape hatch: DSH_CC_DESKTOP_JSONL=1 disables the sqlite backend and
+# re-enables the base JSONL row (use when the native sqlite binding cannot
+# load under the Electron ABI; sessions then live in the JSONL store and
+# are NOT shared with the TUI).
+
+# ── surface-specific values over the dsh-base layer ─────────────────────────
+
+# The desktop deployment persona; shared env with the TUI so one setting
+# drives both ends.
+- id: system-prompt
+  config:
+    persona: !!js process.env.DSH_CC_PERSONA ?? process.env.CC_TUI_PERSONA ?? 'You are a coding agent.'
+
+# The native DeepSeek adapter, pinned to the harness defaults: full thinking
+# at max effort, key and base URL from the launching environment.
+- id: llm-deepseek
+  config:
+    apiKey: !!js process.env.DEEPSEEK_API_KEY
+    baseURL: !!js process.env.DEEPSEEK_BASE_URL
+    thinking: enabled
+    reasoningEffort: max
+
+# The host creates (or resumes) its agent at runtime through the agent
+# factory; no declarative agents are started at boot.
+- id: agent-loop
+  config:
+    agents: []
+
+# Compact at 80% of the routed model's advertised context window with a 16%
+# retained tail (dsh-cc-tui parity).
+- id: compaction-basic
+  config:
+    thresholdRatio: !!js parseFloat(process.env.DSH_CC_COMPACT_RATIO ?? '0.8')
+    retainRatio: !!js parseFloat(process.env.DSH_CC_COMPACT_RETAIN ?? '0.16')
+
+# Delegation tools capped at depth 1 (TUI parity; keeps tool cards shallow).
+- id: tool-subagent
+  config:
+    provider: spawn
+    toolName: subagent
+    backgroundMode: continuable
+    maxDepth: 1
+
+- id: tool-subagent-fork
+  config:
+    provider: fork
+    toolName: subagent_fork
+    backgroundMode: continuable
+    maxDepth: 1
+
+# Windows has no sandbox confinement backend yet; use danger-full-access on
+# win32 so bash commands can run. Other platforms keep workspace-write.
+- id: sandbox-policy
+  config:
+    mode: !!js "process.platform === 'win32' ? 'danger-full-access' : (process.env.DSH_PERMISSION_MODE ?? 'workspace-write')"
+    workspaceRoot: !!js process.cwd()
+
+- id: approval
+  config:
+    policy: !!js "process.platform === 'win32' ? 'never' : ((process.env.DSH_PERMISSION_MODE ?? 'workspace-write') === 'danger-full-access' ? 'never' : 'ask')"
+
+# The SQLite backend inserted below owns every session; the base JSONL row
+# stays off — unless the ABI escape hatch is pulled.
+- id: session-persistence-jsonl
+  disabled: !!js process.env.DSH_CC_DESKTOP_JSONL !== '1'
+
+# Config HMR is a terminal-workflow affordance; the desktop surface owns its
+# own reload semantics. Disabling also drops the `--expose-internals`
+# requirement the HMR service imposes on the Node process.
+- id: hmr
+  disabled: true
+
+# ── dsh-cc-desktop rows ─────────────────────────────────────────────────────
+
+- insert:
+    # The headless front door. NO TTY requirement: the plugin attaches to
+    # (or resumes/creates) an agent and mirrors session events onto the
+    # dsh-cc bridge installed by the boot entry (headless.ts / worker.ts).
+    # DSH_CC_RESUME_SESSION feeds resume parity with the TUI's dsh-cc.cmd.
+    - id: cc-desktop-host
+      name: '@dsh-cc/host'
+      config:
+        provider: deepseek-official
+        model: deepseek-v4-flash
+        sessionId: !!js process.env.DSH_CC_RESUME_SESSION ?? undefined
+
+    # Durable session log — SAME FILE as dsh-cc-tui so both ends share one
+    # session store (Windows: USERPROFILE).
+    - id: sessions
+      name: '@deepseek-ai/dsh-session-persistence-sqlite'
+      disabled: !!js process.env.DSH_CC_DESKTOP_JSONL === '1'
+      config:
+        path: !!js process.env.DSH_CC_SESSION_ROOT ?? (process.env.USERPROFILE ?? process.env.HOME) + '/.dsh-cc/sessions.sqlite'

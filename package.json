@@ -1,0 +1,28 @@
+{
+  "name": "dsh-cc-desktop",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Claude Code-grade desktop client for DeepSeek Harness — shares its core and session store with dsh-cc-tui",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "engines": {
+    "node": "^22.15 || >=24"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -b packages/core packages/host",
+    "headless": "npm run build && node --expose-internals --import tsx/esm packages/host/src/headless.ts",
+    "headless:built": "node --expose-internals packages/host/lib/headless.js",
+    "desktop": "npm run build && electron packages/desktop",
+    "bench:ipc": "node scripts/bench-ipc.mjs",
+    "check:native": "node scripts/check-native-abi.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "electron": "43.4.0",
+    "tsx": "^4.0.0",
+    "typescript": "^6.0.3"
+  }
+}

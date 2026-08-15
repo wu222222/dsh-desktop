@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:" />
+  <title>dsh-cc desktop (M0)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="whale">🐋</span>
+      <span class="brand-name">DEEPSEEK HARNESS <em>· desktop M0</em></span>
+    </div>
+    <div class="status">
+      <span id="status-pill" class="pill pill-idle">booting…</span>
+      <span id="session-label" class="session-label"></span>
+    </div>
+  </header>
+
+  <main id="transcript" class="transcript" aria-live="polite">
+    <div class="notice">等待 Agent Host 启动（cordis 树 boot 中）…</div>
+  </main>
+
+  <footer class="composer">
+    <textarea id="input" rows="2" placeholder="发消息…（Enter 发送，Shift+Enter 换行）"></textarea>
+    <div class="composer-actions">
+      <button id="cancel-btn" class="btn btn-ghost" title="中断当前回合">停止</button>
+      <button id="send-btn" class="btn btn-primary" title="发送">发送</button>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

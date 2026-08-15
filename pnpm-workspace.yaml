@@ -1,0 +1,34 @@
+packages:
+  - 'packages/*'
+
+# pnpm 11 reads its settings HERE, not from .npmrc (the .npmrc in this repo
+# is kept for npm compatibility / documentation only).
+#
+# nodeLinker: hoisted + publicHoistPattern '*' give the npm-style FLAT tree
+# at the workspace root that dsh-app-boot requires: healProfilesModuleFallback
+# BFS-flattens the install anchor's dependency closure into
+# $DSH_HOME/profiles/node_modules by walking node_modules directories WITHOUT
+# realpathing. pnpm's default isolated/symlink layout breaks that walk —
+# second-hop dependencies (zod/yaml/sharp, sibling @deepseek-ai packages)
+# vanish and ~60 dsh-base loader entries fail to import.
+nodeLinker: hoisted
+autoInstallPeers: true
+publicHoistPattern:
+  - '*'
+
+# pnpm >= 10 blocks dependency lifecycle scripts unless allowed here.
+# All entries below are required for a working tree:
+#   electron                       downloads the prebuilt Electron binary
+#   esbuild                        links its platform binary package
+#   node-pty                       native PTY binding (bash tool on win32)
+#   koffi                          FFI prebuilds (sandbox confinement backends)
+#   @deepseek-ai/dsh-subprocess-local  install-time setup for spawn subagents
+#   @google/genai / protobufjs     harmless postinstall scripts
+allowBuilds:
+  electron: true
+  esbuild: true
+  node-pty: true
+  koffi: true
+  '@deepseek-ai/dsh-subprocess-local': true
+  '@google/genai': true
+  protobufjs: true
