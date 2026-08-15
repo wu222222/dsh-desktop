@@ -16,6 +16,8 @@ declare global {
       abortQuestion(): void
       /** Retry acquiring the session lock after a `session/locked` event. */
       retryLock(): void
+      /** Run a slash command on the Agent Host (never sent as a user message). */
+      runCommand(text: string, requestId: string): void
     }
   }
 }

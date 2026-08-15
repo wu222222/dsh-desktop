@@ -5,6 +5,7 @@ import { Transcript } from './components/Transcript'
 import { Composer } from './components/Composer'
 import { QuestionPanel } from './components/QuestionPanel'
 import { LockNotice } from './components/LockNotice'
+import { HelpPanel } from './components/HelpPanel'
 
 export function App() {
   useSyncExternalStore(store.subscribe, store.getVersion)
@@ -14,6 +15,7 @@ export function App() {
       <Transcript />
       <LockNotice />
       <QuestionPanel />
+      <HelpPanel />
       <Composer />
     </div>
   )

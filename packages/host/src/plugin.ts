@@ -3,18 +3,28 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import {
+  installModelSelection,
+  type Agent,
+  type AgentHandle,
+  type ModelSelectionRef,
+} from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
-import { toWireEvent } from '@dsh-cc/core'
+import { helpText, parseSlashCommand, toWireEvent } from '@dsh-cc/core'
 import { getBridge } from './bridge-slot.js'
 import { QuestionBridge } from './questions.js'
 import { SessionLockManager, type SessionLockHandle, type SessionLockOwner } from './session-lock.js'
 
 export const name = 'cc-desktop-host'
-export const inject = ['agents']
+export const inject = ['agents', 'llm']
+
+/** DSH compaction service seam (service-definition surface only). */
+interface CompactionService {
+  compactNow(agent: Agent, signal: AbortSignal): Promise<unknown>
+}
 
 /** Headless host configuration (desktop surface only; UI preferences stay
  * renderer-side). */
@@ -39,21 +49,13 @@ export const Config: Schema<Config> = Schema.object({
 /**
  * Headless desktop front door for DeepSeek Harness agents.
  *
- * Mirrors dsh-cc-tui's apply() — attach/resume/create one agent, replay the
- * durable transcript, follow the live `session/event` stream, submit turns
- * through `Agent.followup` — with three deliberate differences:
- *
- *  - NO TTY requirement (the desktop renderer is another process);
- *  - NO renderer: events cross the dsh-cc bridge verbatim and all
- *    view-model derivation moves to the UI side (M1 core reducer);
- *  - a Desktop-only SESSION LOCK guards attach/resume per session id so two
- *    live desktop agent loops never interleave event appends. The lock is
- *    not a SQLite claim; it lives under this Desktop's DSH_HOME and is
- *    reclaimed automatically when a crashed instance stops renewing.
- *
- * M0 scope: send / cancel / shutdown. M2 adds the userQuestions provider
- * (ask_user_question questionnaire) over the same bridge. Slash-command
- * registry and rewind land with the next core extraction.
+ * Official-harness seams only:
+ *  - agent attach/resume/create through `ctx.agents`;
+ *  - live model switching through `installModelSelection()` — persisted
+ *    history is never rewritten; the new route applies to the NEXT step;
+ *  - `/compact` through `ctx.compaction.compactNow()` only (no fake
+ *    compaction);
+ *  - Desktop-only per-session locks guard attach/resume/new/resume.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const bridge = getBridge()
@@ -63,11 +65,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     )
   }
 
-  // DSH user-interaction seam: the model-facing ask_user_question tool parks
-  // on this service until a UI provider answers. Mount the service when the
-  // composition doesn't, expose the model-facing tool, and register the
-  // desktop questionnaire provider — all BEFORE the agent is resolved so the
-  // per-step tool assembly includes ask_user_question (dsh-cc-tui parity).
+  // DSH user-interaction seam: register the desktop questionnaire provider
+  // BEFORE the agent is resolved so per-step tool assembly includes
+  // ask_user_question.
   const userQuestions = ctx.get('userQuestions') ?? new UserQuestionService(ctx)
   ctx.plugin(toolAskUser)
   const questionBridge = new QuestionBridge(bridge)
@@ -78,21 +78,44 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   let currentAgent: Agent | undefined
   let currentSessionId: string | undefined
   let currentLock: SessionLockHandle | undefined
+  let currentHandle: AgentHandle | undefined
   let attaching: Promise<boolean> | undefined
+  let commandBusy = false
+  let disposeModelSelection: (() => void) | undefined
+
+  /** Mutable official model selection: switches take effect on the next step
+   * only; existing persisted messages are untouched. */
+  const modelSelection: ModelSelectionRef = {
+    current: {
+      provider: config.provider ?? 'deepseek-official',
+      model: config.model ?? 'deepseek-v4-flash',
+    },
+    assembled: undefined,
+  }
 
   const emitLocked = (sessionId: string, owner?: SessionLockOwner): void => {
     bridge.emit({ v: 1, type: 'session/locked', sessionId, ...(owner !== undefined ? { owner } : {}) })
+  }
+
+  const emitCommandResult = (
+    requestId: string,
+    command: string,
+    status: 'ok' | 'error',
+    message: string,
+    detail?: string,
+  ): void => {
+    bridge.emit({ v: 1, type: 'command/result', requestId, command, status, message, detail })
   }
 
   const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh-cc-desktop')
   const locks = new SessionLockManager({
     dshHome,
     onLost: (sessionId) => {
-      // Our lease was reclaimed (the process paused longer than leaseMs and
-      // another Desktop opened the session). Stop treating the agent as
-      // writable and tell the renderer the session is now owned elsewhere.
       currentAgent = undefined
       currentSessionId = undefined
+      currentHandle = undefined
+      disposeModelSelection?.()
+      disposeModelSelection = undefined
       emitLocked(sessionId)
     },
   })
@@ -130,10 +153,115 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     bridge.emit({ v: 1, type: 'agent/status', sessionId: currentSessionId, status })
   })
 
+  /** Best-effort teardown of the currently attached agent. Never throws:
+   * failure here must not lose the already-created replacement session. */
+  const disposeCurrentAgent = async (): Promise<void> => {
+    const agent = currentAgent
+    const handle = currentHandle
+    currentAgent = undefined
+    currentSessionId = undefined
+    currentHandle = undefined
+    disposeModelSelection?.()
+    disposeModelSelection = undefined
+    if (agent !== undefined) {
+      agent.cancel({ kind: 'user' }, { keepInbox: false })
+      try {
+        await agent.whenIdle()
+      } catch {
+        // Disposal below remains authoritative.
+      }
+    }
+    if (handle !== undefined) {
+      try {
+        await handle.dispose()
+      } catch (error) {
+        ctx.logger.warn(
+          `cc-desktop: agent disposal failed: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+  }
+
+  /** Publish a fully-created replacement and release the previous session
+   * lock only after the old agent is torn down. The replacement was locked
+   * BEFORE this call, so there is no unlocked gap. */
+  const switchTo = async (next: {
+    agent: Agent
+    handle?: AgentHandle
+    lock: SessionLockHandle
+    sessionId: string
+    resumed: boolean
+    provider: string
+    model: string
+  }): Promise<void> => {
+    const oldLock = currentLock
+    await disposeCurrentAgent()
+    oldLock?.release()
+
+    currentAgent = next.agent
+    currentHandle = next.handle
+    currentLock = next.lock
+    currentSessionId = next.sessionId
+    modelSelection.current = { provider: next.provider, model: next.model }
+    disposeModelSelection = installModelSelection(next.agent.ctx, modelSelection)
+    questionBridge.attach(next.sessionId)
+    bridge.emit({
+      v: 1,
+      type: 'session/attached',
+      sessionId: next.sessionId,
+      resumed: next.resumed,
+      cwd: meta.cwd,
+    })
+    for (const event of next.agent.session.events) forward(event)
+    bridge.emit({
+      v: 1,
+      type: 'model/changed',
+      sessionId: next.sessionId,
+      provider: next.provider,
+      model: next.model,
+    })
+  }
+
+  /** Create a fresh session under a newly acquired lock. The caller keeps
+   * the current session untouched until switchTo() succeeds. */
+  const createFreshSession = async (): Promise<{
+    agent: Agent
+    handle: AgentHandle
+    lock: SessionLockHandle
+    sessionId: string
+    provider: string
+    model: string
+  }> => {
+    const provider = modelSelection.current?.provider ?? 'deepseek-official'
+    const model = modelSelection.current?.model ?? 'deepseek-v4-flash'
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const sessionId = SessionId(randomUUID())
+      const acquired = locks.acquire(sessionId)
+      if (!acquired.ok) continue
+      try {
+        const created = await ctx.agents.create({ sessionId, meta, agentOptions: { provider, model } })
+        return {
+          agent: created.agent,
+          handle: created,
+          lock: acquired.handle,
+          sessionId,
+          provider,
+          model,
+        }
+      } catch (error) {
+        acquired.handle.release()
+        if (attempt === 4) {
+          const message = error instanceof Error ? error.message : String(error)
+          throw new Error(`cc-desktop: failed to create agent (${provider}/${model}): ${message}`)
+        }
+      }
+    }
+    throw new Error('cc-desktop: could not allocate a session id')
+  }
+
   /**
    * Acquire the Desktop session lock and attach (resume/create) the agent.
-   * Returns false when the session is owned by another live instance — the
-   * renderer gets `session/locked` and may ask for `lock/retry` later.
+   * Returns false when the session is owned by another live instance.
    */
   const attachSession = async (requestedSessionId: string | undefined): Promise<boolean> => {
     if (attaching !== undefined) return attaching
@@ -155,6 +283,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
 
         let agent: Agent | undefined
+        let handle: AgentHandle | undefined
         let resumed = false
 
         if (sessionId !== undefined) {
@@ -167,11 +296,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             try {
               const resumedAgent = await ctx.agents.resume({ resumeSessionId: resumeId, agentOptions })
               agent = resumedAgent.agent
+              handle = resumedAgent
               resumed = true
             } catch (error) {
-              // No artifact or unreadable session: fall back to a fresh
-              // session. Release the stale-id lock first — the fresh session
-              // gets its own lock below.
               lock?.release()
               lock = undefined
               sessionId = undefined
@@ -183,48 +310,37 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
 
         if (agent === undefined) {
-          for (let attempt = 0; attempt < 5; attempt++) {
-            const candidate = SessionId(randomUUID())
-            const acquired = locks.acquire(candidate)
-            if (!acquired.ok) continue
-            try {
-              const created = await ctx.agents.create({ sessionId: candidate, meta, agentOptions })
-              agent = created.agent
-              lock = acquired.handle
-              sessionId = candidate
-              resumed = false
-              break
-            } catch (error) {
-              acquired.handle.release()
-              if (attempt === 4) {
-                const message = error instanceof Error ? error.message : String(error)
-                throw new Error(
-                  `cc-desktop: failed to create agent (provider=${agentOptions.provider ?? 'deepseek-official'}, model=${agentOptions.model ?? 'deepseek-v4-flash'}): ${message}`,
-                )
-              }
-            }
-          }
+          const fresh = await createFreshSession()
+          agent = fresh.agent
+          handle = fresh.handle
+          lock = fresh.lock
+          sessionId = fresh.sessionId
+          resumed = false
         }
 
-        if (agent === undefined || sessionId === undefined) {
-          lock?.release()
-          throw new Error('cc-desktop: could not allocate a session id')
+        if (agent === undefined || sessionId === undefined || lock === undefined) {
+          throw new Error('cc-desktop: could not attach an agent')
         }
+
+        const provider = modelSelection.current?.provider ?? agentOptions.provider ?? 'deepseek-official'
+        const model = modelSelection.current?.model ?? agentOptions.model ?? 'deepseek-v4-flash'
 
         currentAgent = agent
+        currentHandle = handle
         currentLock = lock
         currentSessionId = sessionId
+        modelSelection.current = { provider, model }
+        disposeModelSelection = installModelSelection(agent.ctx, modelSelection)
         questionBridge.attach(sessionId)
         bridge.emit({ v: 1, type: 'session/attached', sessionId, resumed, cwd: meta.cwd })
-
-        // Replay the durable transcript first, then live events follow the
-        // subscription above (dsh-cc-tui channel order).
         for (const event of agent.session.events) forward(event)
+        bridge.emit({ v: 1, type: 'model/changed', sessionId, provider, model })
         return true
       } catch (error) {
         releaseLock()
         currentAgent = undefined
         currentSessionId = undefined
+        currentHandle = undefined
         const message = error instanceof Error ? error.message : String(error)
         bridge.emit({ v: 1, type: 'error', where: 'session-attach', message })
         return false
@@ -233,6 +349,194 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
     })()
     return attaching
+  }
+
+  // ── slash-command executor (the core registry is the single source) ──
+  const runCommand = async (requestId: string, text: string): Promise<void> => {
+    if (commandBusy) {
+      emitCommandResult(requestId, 'command', 'error', '另一条命令正在执行，请稍候')
+      return
+    }
+    commandBusy = true
+    try {
+      const parsed = parseSlashCommand(text)
+      if (!parsed.ok) {
+        if (parsed.reason === 'unknown') {
+          emitCommandResult(
+            requestId,
+            parsed.command,
+            'error',
+            `未知命令 /${parsed.command}。可用：${COMMAND_IDS_HELP}`,
+          )
+        } else if (parsed.reason === 'missing-args') {
+          emitCommandResult(requestId, parsed.spec.id, 'error', `缺少参数。用法：${parsed.spec.usage}`)
+        } else if (parsed.reason === 'extra-args') {
+          emitCommandResult(requestId, parsed.spec.id, 'error', `该命令不接受参数。用法：${parsed.spec.usage}`)
+        } else {
+          emitCommandResult(requestId, 'command', 'error', '不是斜杠命令')
+        }
+        return
+      }
+
+      const spec = parsed.spec
+      switch (spec.id) {
+        case 'help': {
+          emitCommandResult(requestId, spec.id, 'ok', helpText())
+          return
+        }
+        case 'new': {
+          const fresh = await createFreshSession()
+          await switchTo({ ...fresh, resumed: false })
+          emitCommandResult(requestId, spec.id, 'ok', `已创建并锁定新会话 ${fresh.sessionId.slice(0, 8)}…`)
+          return
+        }
+        case 'resume': {
+          const targetId = parsed.args.trim()
+          if (currentSessionId === targetId) {
+            emitCommandResult(requestId, spec.id, 'ok', `已在会话 ${targetId} 中`)
+            return
+          }
+          const acquired = locks.acquire(targetId)
+          if (!acquired.ok) {
+            if (acquired.reason === 'locked') {
+              emitLocked(targetId, acquired.owner)
+              emitCommandResult(
+                requestId,
+                spec.id,
+                'error',
+                `目标会话正被占用（PID ${acquired.owner?.pid ?? '未知'}），保持当前会话不变`,
+              )
+            } else {
+              emitCommandResult(requestId, spec.id, 'error', acquired.message)
+            }
+            return
+          }
+          try {
+            const resumeId = SessionId(targetId)
+            const existing = ctx.agents.get(resumeId)
+            if (existing !== undefined && existing !== currentAgent) {
+              acquired.handle.release()
+              emitCommandResult(
+                requestId,
+                spec.id,
+                'error',
+                '目标会话已在本进程内由其他宿主打开，无法切换',
+              )
+              return
+            }
+            const provider = modelSelection.current?.provider ?? 'deepseek-official'
+            const model = modelSelection.current?.model ?? 'deepseek-v4-flash'
+            const resumed = await ctx.agents.resume({
+              resumeSessionId: resumeId,
+              agentOptions: { provider, model },
+            })
+            await switchTo({
+              agent: resumed.agent,
+              handle: resumed,
+              lock: acquired.handle,
+              sessionId: targetId,
+              resumed: true,
+              provider,
+              model,
+            })
+            emitCommandResult(requestId, spec.id, 'ok', `已切换到会话 ${targetId.slice(0, 8)}…`)
+          } catch (error) {
+            acquired.handle.release()
+            const message = error instanceof Error ? error.message : String(error)
+            emitCommandResult(
+              requestId,
+              spec.id,
+              'error',
+              `切换到会话失败，保持当前会话不变：${message}`,
+            )
+          }
+          return
+        }
+        case 'compact': {
+          if (currentAgent === undefined) {
+            emitCommandResult(requestId, spec.id, 'error', '当前没有已连接的会话')
+            return
+          }
+          const compaction = ctx.get('compaction') as CompactionService | undefined
+          if (compaction === undefined || typeof compaction.compactNow !== 'function') {
+            emitCommandResult(
+              requestId,
+              spec.id,
+              'error',
+              '当前配置未挂载 DSH 官方 compaction 后端，无法执行 /compact',
+            )
+            return
+          }
+          try {
+            await compaction.compactNow(currentAgent, AbortSignal.timeout(180_000))
+            emitCommandResult(requestId, spec.id, 'ok', 'DSH 官方 compactNow 已完成')
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            emitCommandResult(requestId, spec.id, 'error', `DSH 官方 compactNow 失败：${message}`)
+          }
+          return
+        }
+        case 'model': {
+          if (currentAgent === undefined) {
+            emitCommandResult(requestId, spec.id, 'error', '当前没有已连接的会话')
+            return
+          }
+          const provider = modelSelection.current?.provider ?? 'deepseek-official'
+          const currentModel = modelSelection.current?.model ?? config.model ?? 'deepseek-v4-flash'
+          if (parsed.args === '') {
+            try {
+              const models = await ctx.llm.listModels(provider)
+              const rows = models.map(m => `${m.id}${m.id === currentModel ? '  ← 当前' : ''}`)
+              emitCommandResult(
+                requestId,
+                spec.id,
+                'ok',
+                `当前模型：${provider}/${currentModel}\n可用模型：\n${rows.length > 0 ? rows.join('\n') : '（适配器未公布模型列表）'}`,
+              )
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              emitCommandResult(requestId, spec.id, 'error', `读取模型列表失败：${message}`)
+            }
+            return
+          }
+          const targetModel = parsed.args.trim()
+          if (targetModel.includes('/')) {
+            emitCommandResult(
+              requestId,
+              spec.id,
+              'error',
+              '仅支持切换当前 provider 的模型：/model <modelId>',
+            )
+            return
+          }
+          try {
+            await ctx.llm.resolveModelInfo(provider, targetModel)
+            modelSelection.current = { provider, model: targetModel }
+            bridge.emit({
+              v: 1,
+              type: 'model/changed',
+              sessionId: currentSessionId ?? '',
+              provider,
+              model: targetModel,
+            })
+            emitCommandResult(
+              requestId,
+              spec.id,
+              'ok',
+              `模型已切换为 ${provider}/${targetModel}；下一请求生效，历史会话不变`,
+            )
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            emitCommandResult(requestId, spec.id, 'error', `模型切换失败：${message}`)
+          }
+          return
+        }
+        default:
+          emitCommandResult(requestId, spec.id, 'error', '命令执行器未实现该命令')
+      }
+    } finally {
+      commandBusy = false
+    }
   }
 
   bridge.onCommand((command) => {
@@ -249,8 +553,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         break
       }
       case 'cancel':
-        // Keep the staged inbox: cancel aborts the running turn without
-        // dropping queued work (cc-tui cancel() semantics).
         if (currentAgent !== undefined) {
           currentAgent.cancel({ kind: 'user' }, { keepInbox: true })
         }
@@ -264,6 +566,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       case 'lock/retry':
         void attachSession(requestedSessionId)
         break
+      case 'command/run':
+        void runCommand(command.requestId, command.text)
+        break
       case 'shutdown':
         void ctx.root.fiber.dispose()
         break
@@ -272,9 +577,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   })
 
-  // Tree teardown releases the lease, rejects any open questionnaire, and
-  // releases the transport.
+  // Tree teardown releases the lease, model selection, any open
+  // questionnaire, and the transport.
   ctx.effect(() => () => {
+    void disposeCurrentAgent()
     releaseLock()
     questionBridge.rejectAll()
     bridge.close()
@@ -284,3 +590,5 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // renderer can show the owner and offer retry — we do NOT steal the lock.
   await attachSession(requestedSessionId)
 }
+
+const COMMAND_IDS_HELP = '/help /new /resume /compact /model'

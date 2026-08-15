@@ -39,6 +39,7 @@ class TranscriptStore {
   fatalError = ''
   activeQuestion: ActiveQuestion | null = null
   locked: LockedSession | null = null
+  helpOpen = false
 
   private listeners = new Set<() => void>()
   private pending = false
@@ -79,6 +80,8 @@ class TranscriptStore {
         this.resumed = Boolean(envelope.resumed)
         this.cwd = envelope.cwd ?? ''
         this.locked = null
+        this.state = createTranscriptState()
+        this.status = 'idle'
         break
       case 'session/locked':
         this.locked = {
@@ -116,6 +119,16 @@ class TranscriptStore {
       case 'question/dismiss':
         this.activeQuestion = null
         break
+      case 'command/result': {
+        const mark = envelope.status === 'ok' ? '✓' : '✗'
+        const detail = typeof envelope.detail === 'string' && envelope.detail !== '' ? `\n${envelope.detail}` : ''
+        appendNoticeRow(this.state, `${mark} ${envelope.message ?? ''}${detail}`)
+        break
+      }
+      case 'model/changed':
+        if (typeof envelope.provider === 'string') this.state.metrics.provider = envelope.provider
+        if (typeof envelope.model === 'string') this.state.metrics.model = envelope.model
+        break
       case 'error':
         this.fatalError = `[${envelope.where}] ${envelope.message}`
         this.status = 'error'
@@ -147,6 +160,29 @@ class TranscriptStore {
     this.locked = null
     this.status = 'booting'
     window.dshcc.retryLock()
+  }
+
+  runCommand = (text: string): void => {
+    window.dshcc.runCommand(text, crypto.randomUUID())
+  }
+
+  /** Renderer-side parse failure (unknown command / wrong args). */
+  rejectLocalCommand = (message: string): void => {
+    appendNoticeRow(this.state, `✗ ${message}`)
+    this.version++
+    this.notify()
+  }
+
+  openHelp = (): void => {
+    this.helpOpen = true
+    this.version++
+    this.notify()
+  }
+
+  closeHelp = (): void => {
+    this.helpOpen = false
+    this.version++
+    this.notify()
   }
 }
 

@@ -96,6 +96,16 @@ export type HostEvent =
        * unreadable (the UI should still treat it as occupied). */
       owner?: SessionLockOwnerWire
     }
+  | {
+      v: 1
+      type: 'command/result'
+      requestId: string
+      command: string
+      status: 'ok' | 'error'
+      message: string
+      detail?: string
+    }
+  | { v: 1; type: 'model/changed'; sessionId: string; provider: string; model: string }
   | { v: 1; type: 'error'; where: string; message: string; detail?: string }
 
 /** UI → Host commands (M0 surface; grows with the TUI command set in M3). */
@@ -110,6 +120,7 @@ export type UiCommand =
     }
   | { v: 1; type: 'question/abort' }
   | { v: 1; type: 'lock/retry' }
+  | { v: 1; type: 'command/run'; requestId: string; text: string }
   | { v: 1; type: 'shutdown' }
 
 /** Bidirectional transport seam. Implemented by the stdio JSON-lines bridge

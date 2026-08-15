@@ -24,6 +24,9 @@
     "probe:question": "node scripts/probe-question-bridge.mjs",
     "probe:session-lock": "node scripts/probe-session-lock.mjs",
     "probe:lock-ui": "npm run ui:build && electron scripts/probe-lock-ui.mjs",
+    "probe:command-registry": "node scripts/probe-command-registry.mjs",
+    "probe:command-host": "npm run build && electron scripts/probe-command-host.mjs",
+    "probe:command-ui": "npm run ui:build && electron scripts/probe-command-ui.mjs",
     "probe:ui": "npm run ui:build && electron scripts/probe-desktop-ui.mjs",
     "probe:ui-render": "npm run ui:build && electron scripts/probe-ui-render.mjs",
     "probe:e2e": "npm run build && npm run ui:build && electron scripts/probe-desktop-e2e.mjs"

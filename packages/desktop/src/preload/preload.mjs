@@ -26,4 +26,7 @@ contextBridge.exposeInMainWorld('dshcc', {
   retryLock() {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'lock/retry' })
   },
+  runCommand(text, requestId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'command/run', requestId, text })
+  },
 })

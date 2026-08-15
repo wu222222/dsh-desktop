@@ -62,7 +62,7 @@ html, body, #root {
   padding: 8px 12px; color: var(--text); white-space: pre-wrap;
 }
 .row.assistant { padding: 2px 2px; }
-.row.notice { color: var(--text-subtle); font-size: 12px; }
+.row.notice { color: var(--text-subtle); font-size: 12px; white-space: pre-wrap; }
 .row.notice.interrupt { color: var(--warn); }
 .row.error { color: var(--error); font-size: 12.5px; white-space: pre-wrap; }
 
@@ -109,7 +109,7 @@ html, body, #root {
 .tool-running > summary .tool-icon { color: var(--warn); }
 
 /* ── composer ── */
-.composer { display: flex; gap: 10px; align-items: flex-end; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--bg-panel); }
+.composer { position: relative; display: flex; gap: 10px; align-items: flex-end; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--bg-panel); }
 .composer textarea {
   flex: 1; resize: none; background: var(--bg-input); color: var(--text);
   border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font: inherit; outline: none;
@@ -167,3 +167,37 @@ html, body, #root {
 .lock-body ul { margin: 8px 0; padding-left: 1.4em; color: var(--text-subtle); }
 .lock-body li { margin: 2px 0; }
 .lock-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+
+/* ── slash command menu ── */
+.slash-menu {
+  position: absolute; left: 20px; right: 20px; bottom: calc(100% + 8px);
+  background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.4); overflow: hidden; z-index: 10;
+}
+.slash-item {
+  display: flex; gap: 12px; align-items: baseline; width: 100%; text-align: left;
+  background: transparent; color: var(--text); border: none; border-bottom: 1px solid var(--border);
+  padding: 8px 12px; cursor: pointer; font: inherit;
+}
+.slash-item:last-of-type { border-bottom: none; }
+.slash-item:hover, .slash-item.selected { background: rgba(127,178,229,0.08); }
+.slash-usage { color: var(--mist); font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; min-width: 150px; }
+.slash-summary { color: var(--text-subtle); font-size: 13px; }
+.slash-hint { padding: 6px 12px; color: var(--text-subtle); font-size: 12px; border-top: 1px solid var(--border); background: var(--bg-input); }
+.slash-hint span + span { margin-left: 4px; }
+
+/* ── help panel ── */
+.help-panel {
+  margin: 0 auto 4px; width: calc(100% - 40px); max-width: 900px;
+  border: 1px solid var(--mist-dim); border-radius: 12px;
+  background: var(--bg-panel); padding: 14px 16px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+}
+.help-title { color: var(--mist); font-weight: 600; margin-bottom: 10px; }
+.help-list { display: flex; flex-direction: column; gap: 10px; max-height: 50vh; overflow-y: auto; }
+.help-item { border-left: 2px solid var(--mist-dim); padding-left: 10px; }
+.help-usage { color: var(--mist); font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; }
+.help-desc { color: var(--text); font-size: 13px; margin: 3px 0; }
+.help-arg { color: var(--text-subtle); font-size: 12px; }
+.help-arg code { color: var(--mist-soft); background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
+.help-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
