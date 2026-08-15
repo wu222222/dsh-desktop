@@ -59,7 +59,15 @@ function extractText(data) {
   const content = data.content
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
-    return content.map((b) => (b && typeof b === 'object' && typeof b.text === 'string' ? b.text : '')).join('')
+    // Content blocks carry a `type`; the transcript shows text blocks only
+    // (reasoning / tool blocks have their own rendering later).
+    return content
+      .map((b) => {
+        if (!b || typeof b !== 'object' || typeof b.text !== 'string') return ''
+        if (b.type !== undefined && b.type !== 'text') return ''
+        return b.text
+      })
+      .join('')
   }
   return ''
 }
@@ -78,16 +86,18 @@ function onSessionEvent(event) {
       break
     }
     case 'assistant/chunk': {
-      const text = extractText(data)
-      if (!text) break
+      // Wire shape: { turn, step, chunk: { type: 'text-delta' | 'reasoning-delta' | …, text? } }
+      const chunk = data && data.chunk
+      if (!chunk || chunk.type !== 'text-delta' || typeof chunk.text !== 'string' || chunk.text === '') break
       const block = ensureStreamingBlock()
-      block.textContent += text
+      block.textContent += chunk.text
       transcript.scrollTop = transcript.scrollHeight
       break
     }
     case 'assistant/message': {
       if (!streamingBlock) {
-        const text = extractText(data)
+        // Wire shape: { turn, step, message: { role, content: [...blocks] } }
+        const text = extractText((data && data.message) || data)
         if (text) appendRow('assistant', text)
       }
       streamingBlock = null

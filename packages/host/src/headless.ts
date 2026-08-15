@@ -117,11 +117,14 @@ function extractText(data: unknown): string {
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
     return content
-      .map((block) =>
-        block !== null && typeof block === 'object' && typeof (block as { text?: unknown }).text === 'string'
-          ? ((block as { text: string }).text)
-          : '',
-      )
+      .map((block) => {
+        if (block === null || typeof block !== 'object') return ''
+        const b = block as { type?: unknown; text?: unknown }
+        if (typeof b.text !== 'string') return ''
+        // reasoning/tool blocks carry .text too — the transcript shows text blocks only
+        if (b.type !== undefined && b.type !== 'text') return ''
+        return b.text
+      })
       .join('')
   }
   return ''
@@ -145,16 +148,29 @@ function renderSessionEvent(event: SessionEventWire): void {
       err('── turn ────────────────────────────────────────')
       break
     case 'assistant/chunk': {
-      const text = extractText(data)
-      if (text !== '') {
+      // Wire shape: { turn, step, chunk: { type: 'text-delta' | 'reasoning-delta'
+      // | 'block-start' | … , text? } }. M0 renders visible text only — reasoning
+      // stays in the session store (the react-dom port styles it properly, M2).
+      const chunk = ((data ?? {}) as Record<string, unknown>).chunk as
+        | { type?: unknown; text?: unknown }
+        | undefined
+      if (
+        chunk !== null &&
+        chunk !== undefined &&
+        chunk.type === 'text-delta' &&
+        typeof chunk.text === 'string' &&
+        chunk.text !== ''
+      ) {
         assistantStreamed = true
-        process.stdout.write(text)
+        process.stdout.write(chunk.text)
       }
       break
     }
     case 'assistant/message': {
+      // Wire shape: { turn, step, message: { role, content: [...blocks] } }
+      const message = ((data ?? {}) as Record<string, unknown>).message ?? data
       if (!assistantStreamed) {
-        const text = extractText(data)
+        const text = extractText(message)
         if (text !== '') process.stdout.write(text)
       }
       process.stdout.write('\n')
