@@ -5,7 +5,7 @@ Claude Code 级 **DeepSeek Harness 桌面客户端** —— 与 [dsh-cc-tui](htt
 
 > 状态：**M0 已钉穿**（headless + 桌面真 key 流式全通），现进入 **M1/M2**：core 长出
 > wire-native transcript reducer，渲染层换为 Vite + React 19（Markdown/思考折叠/工具卡片/指标）。
-> 定位与完整路线图见 dsh-cc-tui 仓库 `docs/desktop-plan.md`。
+> 定位与完整路线图见本仓库 `docs/desktop-plan.md`。
 > 差异化：不做官方 Web UI 的壳 —— 目标是全生态唯一的 CC 级交互桌面端。
 
 ## 架构（M0→M2 形态）
