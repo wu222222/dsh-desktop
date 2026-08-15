@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -28,6 +28,54 @@ function resolvePackageFile(pkg: string, file: string): string {
     return require2.resolve(`${pkg}/${file}`)
   } catch {
     return resolve(dirname(require2.resolve(`${pkg}/package.json`)), file)
+  }
+}
+
+/**
+ * Remove a filesystem entry WITHOUT ever following a symlink/junction.
+ *
+ * INCIDENT (week 1): Node 24 — which Electron 43 embeds (node v24.18.1) —
+ * implements `fs.rmSync(path, { recursive: true })` so that it follows
+ * Windows junctions and deletes the TARGET's contents, even though
+ * `lstatSync` on the same junction correctly reports `isSymbolicLink()`.
+ * (Node 22 unlinkes the junction and leaves the target alone.) Pointed at
+ * our profiles→packages/host junction, that recursive rmSync silently
+ * emptied the whole @dsh-cc/host package mid-boot.
+ *
+ * Defense: trust lstat (verified junction-aware on BOTH Node 22 and the
+ * Electron/Node 24 runtime), unlink links, recurse only on real
+ * directories — plus belt-and-braces: if a directory entry yields to
+ * unlinkSync it was a reparse point lstat misfiled, so stop there.
+ */
+function removeLinkOrDir(target: string): void {
+  let st: ReturnType<typeof lstatSync>
+  try {
+    st = lstatSync(target)
+  } catch {
+    return // already gone
+  }
+  if (st.isSymbolicLink()) {
+    try {
+      unlinkSync(target)
+    } catch {
+      // best effort — symlinkSync below will surface the real problem
+    }
+    return
+  }
+  if (st.isDirectory()) {
+    try {
+      unlinkSync(target) // succeeds only for reparse points (junctions)
+      return
+    } catch {
+      // a genuine directory — safe to recurse into
+    }
+    rmSync(target, { recursive: true, force: true })
+    return
+  }
+  try {
+    unlinkSync(target)
+  } catch {
+    // best effort
   }
 }
 
@@ -132,11 +180,10 @@ export async function bootDesktopHost(options: BootDesktopOptions = {}): Promise
   const linkDir = join(dshHome, 'profiles', 'node_modules', '@dsh-cc', 'host')
   try {
     mkdirSync(dirname(linkDir), { recursive: true })
-    try {
-      rmSync(linkDir, { recursive: true, force: true })
-    } catch {
-      // stale link/dir removal is best-effort
-    }
+    // NEVER rmSync(recursive) here: linkDir is a junction into this very
+    // package, and Node 24 (Electron 43's runtime) follows junctions on
+    // recursive rm — see removeLinkOrDir.
+    removeLinkOrDir(linkDir)
     symlinkSync(packageRoot, linkDir, 'junction')
   } catch (error) {
     log(

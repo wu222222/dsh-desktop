@@ -42,26 +42,32 @@ boot 链路复刻 dsh-cc-tui `scripts/run.ts`，但锚点全部换成 **npm 安�
 > 国内网络请先用镜像手动拉一次：
 > `set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ && node node_modules/electron/install.js`
 
-```bat
-:: 0. 依赖（node ^22.15）
+```powershell
+# 0. 依赖（node ^22.15；桌面端运行时是 Electron 内嵌 Node 24，无需另装）
 pnpm install
 
-:: 0b. 无真实 key 的管线冒烟：401 错误反而证明 boot→DeepSeek 链路全通
-set DEEPSEEK_API_KEY=sk-fake-smoke-test
-npm run headless "你好"     :: 预期 [turn:error] (AUTH 401) …，退出码 1
+# 0b. 无真实 key 的管线冒烟：401 错误反而证明 boot→DeepSeek 链路全通
+$env:DEEPSEEK_API_KEY = "sk-fake-smoke-test"   # PowerShell 写法！
+npm run headless "你好"     # 预期 [turn:error] (AUTH 401) …，退出码 1
 
-:: 1. M0 钉子 A：无 TTY headless 单轮对话（需 DEEPSEEK_API_KEY）
-setx DEEPSEEK_API_KEY sk-...     :: 或写入仓库根 .env
+# 1. M0 钉子 A：无 TTY headless 单轮对话（需 DEEPSEEK_API_KEY）
+$env:DEEPSEEK_API_KEY = "sk-..."               # 仅当前窗口有效
+# 永久设置：setx DEEPSEEK_API_KEY "sk-..."（只对之后新开的窗口生效）
+# cmd 用户：set DEEPSEEK_API_KEY=sk-...（注意 PowerShell 里 set 是设局部变量，不进环境！）
 npm run headless "你好，介绍一下你自己"
-npm run headless -- --json "hi"  :: 协议信封模式（stdout JSON lines）
+npm run headless -- --json "hi"  # 协议信封模式（stdout JSON lines）
 
-:: 2. M0 钉子 B：Electron 窗口流式输出
+# 2. M0 钉子 B：Electron 窗口流式输出
 npm run desktop
+npm run probe:desktop   # 无窗口版桌面 boot 探针（假 key + 临时会话库，可随时跑）
 
-:: 3. M0 验证脚本
-npm run check:native             :: sqlite 原生绑定 ABI
-npm run bench:ipc                :: IPC 吞吐/延迟（burst + 100msg/s paced）
+# 3. M0 验证脚本
+npm run check:native    # sqlite 后端 ABI（node:sqlite 内置，无原生绑定）
+npm run bench:ipc       # IPC 吞吐/延迟（burst + 100msg/s paced）
 ```
+
+> **密钥卫生**：`DEEPSEEK_API_KEY` 只从环境/`.env` 读取，`.env` 已被 gitignore。
+> 不要把 key 粘进任何会提交的文件；一旦在聊天/截图里泄露，立即去平台轮换。
 
 ## 环境变量
 
@@ -81,6 +87,7 @@ npm run bench:ipc                :: IPC 吞吐/延迟（burst + 100msg/s paced�
 - [x] `npm run check:native` 通过（已在 Windows x64 / Node 22.15 实机通过：node:sqlite 无原生绑定，ABI 免疫）；失败则用 JSONL 逃生门复跑并记录
 - [x] `npm run bench:ipc` paced 段 max rtt < 50ms（实测 7.19ms；burst 78k 信封/秒）
 - [x] 假 key boot 冒烟：cordis 树 headless 全量启动，DeepSeek 真实 401 穿透全链路（退出码 1）
+- [x] `npm run probe:desktop`：Electron 运行时（内嵌 Node 24）boot 全通，packages/host 在 boot 后完好
 - [ ] TUI 会话 `--resume` 互通抽测（桌面发起 → `dsh-cc --resume` 接续）
 
 ## 已知限制（M0）

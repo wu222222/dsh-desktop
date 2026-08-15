@@ -17,7 +17,8 @@
     "headless:built": "node --expose-internals packages/host/lib/headless.js",
     "desktop": "npm run build && electron packages/desktop",
     "bench:ipc": "node scripts/bench-ipc.mjs",
-    "check:native": "node scripts/check-native-abi.mjs"
+    "check:native": "node scripts/check-native-abi.mjs",
+    "probe:desktop": "electron scripts/probe-desktop-boot.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

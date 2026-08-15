@@ -163,3 +163,35 @@ npm run headless "你好"          :: cordis 树起来，真实 401，退出码 
 - M1 起 `@dsh-cc/core` 承接 channel/commands 视图模型；问卷（ask_user_question）接线
   （当前模型提问会挂起）；会话锁（双端同开会话无锁）。
 - 斜杠命令 / rewind / 状态栏指标排 M2–M3；react-dom 移植 Renderer 排 M2。
+
+---
+
+## 7. 补记：packages/host 凭空消失事件（Electron = Node 24 的 junction 陷阱）
+
+**现象**：`npm run desktop` 启动时，boot 日志正常走到 loader 阶段后报
+`Cannot find package '…\profiles\node_modules\@dsh-cc\host\index.js'`；同时发现
+`packages/host/` 下**全部源码（src/、lib/、package.json、补丁 yml）被删空**。
+得益于首个 commit 已入库，`git restore` 秒级找回。
+
+**根因**（已用对照实验钉死）：
+- boot.ts 的链接步骤对 `profiles\node_modules\@dsh-cc\host`（一个指向
+  `packages/host` 的 junction）执行 `rmSync(…, { recursive: true })` 清理旧链接。
+- **Node 22**（系统 node，headless 路径）：junction 被正确识别为符号链接，只删链接，
+  目标无损——所以所有 headless 测试安然无恙。
+- **Electron 43 内嵌的是 Node 24.18.1**：同样 `lstatSync().isSymbolicLink() === true`，
+  但 `rmSync(recursive)` 会**穿透 junction 把目标目录内容一并删光**。桌面端每次启动
+  都在删自己的宿主包——先删后导入，于是 loader 在空目录上摔出 legacy index.js 错误。
+
+**修复**：`removeLinkOrDir()`（boot.ts）——信任 lstat、链接只 unlink、真目录才递归，
+外加「目录若能被 unlink 则是 reparse point」的双保险；并在注释里刻下事故全文。
+
+**附带发现/加固**：
+- `pnpm install` 的 up-to-date 快路径**不会**补回被删的 project 级 workspace 链接
+  （`--force` 也不会）——全量 wipe 重装才可靠。已照做。
+- 新增 `npm run probe:desktop`（`scripts/probe-desktop-boot.mjs`）：无窗口地在
+  Electron 运行时里跑完整 boot（假 key + 临时会话库），PASS：hello + session/attached，
+  boot 后 packages/host 完好。这颗钉子以后每次动 boot 链路都应跑一遍——**系统 node
+  通过 ≠ Electron 通过**，两者的 Node 大版本不同（22 vs 24）。
+- 桌面端运行时是 Node 24：node:sqlite 探针在 Electron 内同样通过（session 正常落库）。
+- PowerShell 里 `set X=…` 只设 shell 局部变量、不进环境；README 已改为
+  `$env:DEEPSEEK_API_KEY = "…"` 优先的写法。
