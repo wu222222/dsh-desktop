@@ -1,7 +1,16 @@
-import { createTranscriptState, applyTranscriptEvent } from '@dsh-cc/core'
-import type { TranscriptState } from '@dsh-cc/core'
+import { createTranscriptState, applyTranscriptEvent, appendNoticeRow } from '@dsh-cc/core'
+import type { TranscriptState, QuestionWire } from '@dsh-cc/core'
 
 export type ConnStatus = 'booting' | 'idle' | 'working' | 'error'
+
+/** The question the renderer should display now, or null when idle. */
+export interface ActiveQuestion {
+  key: string
+  question: QuestionWire
+  position: number
+  total: number
+  answered: number
+}
 
 /**
  * Renderer-side store: folds host envelopes into the core transcript
@@ -22,6 +31,7 @@ class TranscriptStore {
   cwd = ''
   host = { pid: 0, nodeVersion: '', electron: false, sessionsRoot: '', dshHome: '' }
   fatalError = ''
+  activeQuestion: ActiveQuestion | null = null
 
   private listeners = new Set<() => void>()
   private pending = false
@@ -70,6 +80,27 @@ class TranscriptStore {
         if (envelope.status === 'running') this.status = 'working'
         else if (!this.state.working) this.status = 'idle'
         break
+      case 'question/ask':
+        this.activeQuestion = {
+          key: envelope.key ?? '',
+          question: envelope.question,
+          position: envelope.position ?? 1,
+          total: envelope.total ?? 1,
+          answered: envelope.answered ?? 0,
+        }
+        break
+      case 'question/summary': {
+        const title = typeof envelope.title === 'string' ? envelope.title : ''
+        const lines = Array.isArray(envelope.lines)
+          ? envelope.lines.filter((line: unknown): line is string => typeof line === 'string')
+          : []
+        const text = [title, ...lines].filter((line) => line !== '').join('\n')
+        appendNoticeRow(this.state, text)
+        break
+      }
+      case 'question/dismiss':
+        this.activeQuestion = null
+        break
       case 'error':
         this.fatalError = `[${envelope.where}] ${envelope.message}`
         this.status = 'error'
@@ -87,6 +118,14 @@ class TranscriptStore {
 
   cancel = (): void => {
     window.dshcc.cancel()
+  }
+
+  answerQuestion = (selected: string[], custom?: string): void => {
+    window.dshcc.answerQuestion(selected, custom)
+  }
+
+  abortQuestion = (): void => {
+    window.dshcc.abortQuestion()
   }
 }
 

@@ -22,6 +22,24 @@
  * session/title, todo/write, activity/status, …). */
 export type SessionEventWire = Record<string, unknown> & { type: string }
 
+/** One selectable option of a question, wire-safe. */
+export interface QuestionOptionWire {
+  label: string
+  description?: string
+}
+
+/** A single question in an ask_user_question request, wire-safe. */
+export interface QuestionWire {
+  id: string
+  question: string
+  detail?: string
+  header?: string
+  options?: QuestionOptionWire[]
+  multiSelect?: boolean
+  /** plan-review intent (the only intent shape in the DSH contract). */
+  intent?: { kind: 'plan-review'; approve: string }
+}
+
 /** Host → UI envelopes. */
 export type HostEvent =
   | {
@@ -37,12 +55,40 @@ export type HostEvent =
   | { v: 1; type: 'session/attached'; sessionId: string; resumed: boolean; cwd: string }
   | { v: 1; type: 'session/event'; sessionId: string; event: SessionEventWire }
   | { v: 1; type: 'agent/status'; sessionId: string; status: string }
+  | {
+      v: 1
+      type: 'question/ask'
+      sessionId: string
+      /** Stable panel key; changes per question so the UI resets selections. */
+      key: string
+      question: QuestionWire
+      /** 1-based position in the current batch. */
+      position: number
+      total: number
+      /** Questions already answered before this one. */
+      answered: number
+    }
+  | {
+      v: 1
+      type: 'question/summary'
+      sessionId: string
+      title: string
+      lines: string[]
+    }
+  | { v: 1; type: 'question/dismiss'; sessionId: string }
   | { v: 1; type: 'error'; where: string; message: string; detail?: string }
 
 /** UI → Host commands (M0 surface; grows with the TUI command set in M3). */
 export type UiCommand =
   | { v: 1; type: 'send'; text: string }
   | { v: 1; type: 'cancel' }
+  | {
+      v: 1
+      type: 'question/answer'
+      selected: string[]
+      custom?: string
+    }
+  | { v: 1; type: 'question/abort' }
   | { v: 1; type: 'shutdown' }
 
 /** Bidirectional transport seam. Implemented by the stdio JSON-lines bridge

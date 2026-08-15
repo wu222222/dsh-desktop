@@ -121,3 +121,35 @@ html, body, #root {
 .btn-ghost { color: var(--text-subtle); }
 .btn-ghost:hover:not(:disabled) { color: var(--text); border-color: var(--mist-dim); }
 .btn:disabled { opacity: 0.45; cursor: default; }
+
+/* ── question panel ── */
+.question-panel {
+  margin: 0 auto 4px; width: calc(100% - 40px); max-width: 900px;
+  border: 1px solid var(--mist-dim); border-radius: 12px;
+  background: var(--bg-panel); padding: 14px 16px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+}
+.question-title { color: var(--mist); font-size: 12px; letter-spacing: 0.04em; margin-bottom: 8px; }
+.question-header { color: var(--mist-soft); font-weight: 600; margin-bottom: 4px; }
+.question-text { font-size: 15px; font-weight: 600; line-height: 1.5; margin-bottom: 6px; }
+.question-detail { color: var(--text-subtle); font-size: 13px; font-style: italic; white-space: pre-wrap; margin-bottom: 10px; }
+.question-options { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.question-option {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left;
+  background: var(--bg-input); color: var(--text); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 12px; cursor: pointer; font: inherit;
+}
+.question-option:hover { border-color: var(--mist-dim); }
+.question-option.selected { border-color: var(--mist); background: rgba(127,178,229,0.08); }
+.question-radio { color: var(--mist); margin-top: 1px; }
+.question-option-label { font-weight: 500; display: block; }
+.question-option-desc { color: var(--text-subtle); font-size: 12px; display: block; margin-top: 2px; }
+.question-custom textarea {
+  width: 100%; resize: vertical; background: var(--bg-input); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; font: inherit; outline: none;
+}
+.question-custom textarea:focus { border-color: var(--mist-dim); }
+.question-error { color: var(--error); font-size: 12.5px; margin-top: 6px; }
+.question-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+.question-hint { color: var(--text-subtle); font-size: 12px; }
+.question-buttons { display: flex; gap: 8px; }

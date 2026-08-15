@@ -385,3 +385,10 @@ export function coalesceReplayedEvents(events: SessionEventWire[]): SessionEvent
 export function foldTranscriptEvents(state: TranscriptState, events: SessionEventWire[]): void {
   for (const event of coalesceReplayedEvents(events)) applyTranscriptEvent(state, event)
 }
+
+/** Append a host-originated notice row (questionnaire summaries, lifecycle
+ * messages) without inventing a fake session event. */
+export function appendNoticeRow(state: TranscriptState, text: string): void {
+  if (text.trim() === '') return
+  state.rows.push({ id: state._nextId++, kind: 'notice', text })
+}

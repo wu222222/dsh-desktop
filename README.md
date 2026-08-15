@@ -16,7 +16,7 @@ Electron App
 ├─ Utility Process     Agent Host：in-process boot 整棵 DSH cordis 树，
 │                      无 TTY、无 HTTP 端口（崩溃隔离，OOM 不拖垮 UI）
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
-                       思考折叠、工具卡片、model/token 指标；旧 DOM spike 留作 fallback
+                       思考折叠、工具卡片、问卷面板、model/token 指标；旧 DOM spike 留作 fallback
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer（wire 事件→视图模型）
@@ -66,6 +66,7 @@ npm run headless -- --json "hi"  # 协议信封模式（stdout JSON lines）
 # 2. M0 钉子 B：Electron 窗口流式输出（desktop 会自动先 build + ui:build）
 npm run desktop
 npm run probe:desktop      # 无窗口：桌面 boot + 发一枪全回环（假 key，401 收尾即 PASS）
+npm run probe:question     # 无窗口：问卷 Host 状态机（ask→answer→summary→dismiss/abort）
 npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
 npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
 
@@ -101,7 +102,6 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 
 ## 已知限制（M0→M2）
 
-- 问卷（ask_user_question）未接线：模型提问会挂起，随 M2 补齐。
 - 斜杠命令/rewind/会话历史侧栏：M2–M3。
 - 状态栏指标已上（model/token/context），上下文分段进度条、TPS 仪表：M3。
 - 双端同时打开同一会话无锁：M2 加会话锁，当前请单端使用。

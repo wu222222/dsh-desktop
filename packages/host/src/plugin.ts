@@ -4,8 +4,11 @@ import Schema from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import UserQuestionService from '@deepseek-ai/dsh-user-questions'
+import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
 import { toWireEvent } from '@dsh-cc/core'
 import { getBridge } from './bridge-slot.js'
+import { QuestionBridge } from './questions.js'
 
 export const name = 'cc-desktop-host'
 export const inject = ['agents']
@@ -41,8 +44,9 @@ export const Config: Schema<Config> = Schema.object({
  *  - NO renderer: events cross the dsh-cc bridge verbatim and all
  *    view-model derivation moves to the UI side (M1 core reducer).
  *
- * M0 scope: send / cancel / shutdown. The userQuestions provider (surveys),
- * slash-command registry and rewind land with the M1 core extraction.
+ * M0 scope: send / cancel / shutdown. M2 adds the userQuestions provider
+ * (ask_user_question questionnaire) over the same bridge. Slash-command
+ * registry and rewind land with the next core extraction.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const bridge = getBridge()
@@ -52,10 +56,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     )
   }
 
+  // DSH user-interaction seam: the model-facing ask_user_question tool parks
+  // on this service until a UI provider answers. Mount the service when the
+  // composition doesn't, expose the model-facing tool, and register the
+  // desktop questionnaire provider — all BEFORE the agent is resolved so the
+  // per-step tool assembly includes ask_user_question (dsh-cc-tui parity).
+  const userQuestions = ctx.get('userQuestions') ?? new UserQuestionService(ctx)
+  ctx.plugin(toolAskUser)
+  const questionBridge = new QuestionBridge(bridge)
+  userQuestions.registerProvider({
+    ask: request => questionBridge.ask(request),
+  })
+  ctx.effect(() => () => questionBridge.rejectAll())
+
   const meta = { cwd: config.cwd ?? process.cwd() }
   const agentOptions = { provider: config.provider, model: config.model }
   const { agent, resumed } = await resolveAgent(ctx, config.sessionId, agentOptions, meta)
   const sessionId = readSessionId(agent, config.sessionId)
+  questionBridge.attach(sessionId)
 
   bridge.emit({ v: 1, type: 'session/attached', sessionId, resumed, cwd: meta.cwd })
 
@@ -95,6 +113,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // Keep the staged inbox: cancel aborts the running turn without
         // dropping queued work (cc-tui cancel() semantics).
         agent.cancel({ kind: 'user' }, { keepInbox: true })
+        break
+      case 'question/answer':
+        questionBridge.answer(command.selected, command.custom)
+        break
+      case 'question/abort':
+        questionBridge.abort()
         break
       case 'shutdown':
         void ctx.root.fiber.dispose()

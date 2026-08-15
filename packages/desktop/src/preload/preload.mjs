@@ -17,4 +17,10 @@ contextBridge.exposeInMainWorld('dshcc', {
   cancel() {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'cancel' })
   },
+  answerQuestion(selected, custom) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'question/answer', selected, custom })
+  },
+  abortQuestion() {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'question/abort' })
+  },
 })

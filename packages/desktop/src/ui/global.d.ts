@@ -10,6 +10,10 @@ declare global {
       send(text: string): void
       /** Interrupt the running turn (keeps the staged inbox). */
       cancel(): void
+      /** Answer the currently displayed question (option labels + optional text). */
+      answerQuestion(selected: string[], custom?: string): void
+      /** Interrupt the currently displayed question (ASK_ABORTED). */
+      abortQuestion(): void
     }
   }
 }

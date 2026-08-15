@@ -21,6 +21,7 @@
     "bench:ipc": "node scripts/bench-ipc.mjs",
     "check:native": "node scripts/check-native-abi.mjs",
     "probe:desktop": "electron scripts/probe-desktop-boot.mjs",
+    "probe:question": "node scripts/probe-question-bridge.mjs",
     "probe:ui": "npm run ui:build && electron scripts/probe-desktop-ui.mjs",
     "probe:ui-render": "npm run ui:build && electron scripts/probe-ui-render.mjs",
     "probe:e2e": "npm run build && npm run ui:build && electron scripts/probe-desktop-e2e.mjs"
