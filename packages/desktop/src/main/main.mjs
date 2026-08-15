@@ -7,10 +7,14 @@
  */
 import { app, BrowserWindow, ipcMain } from 'electron'
 import path from 'node:path'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { startHost } from './host-process.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
+
+/** Built React renderer (Vite output). `npm run desktop` runs ui:build first. */
+const rendererEntry = path.join(here, '..', '..', 'dist', 'renderer', 'index.html')
 
 let host
 let win
@@ -32,7 +36,13 @@ function createWindow() {
       preload: path.join(here, '..', 'preload', 'preload.mjs'),
     },
   })
-  win.loadFile(path.join(here, '..', 'renderer', 'index.html'))
+  win.loadFile(
+    existsSync(rendererEntry)
+      ? rendererEntry
+      : // Renderer not built yet — load the legacy DOM spike so the window is
+        // never blank; `npm run desktop` builds the React renderer first.
+        path.join(here, '..', 'renderer', 'index.html'),
+  )
   win.on('closed', () => {
     win = undefined
   })

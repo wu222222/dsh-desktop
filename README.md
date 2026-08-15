@@ -3,23 +3,29 @@
 Claude Code 级 **DeepSeek Harness 桌面客户端** —— 与 [dsh-cc-tui](https://github.com/ccch1mneyyy/dsh-TUI)
 共享同一颗 core、同一份会话存储。TUI 管情怀与键盘，桌面端管鼠标、图片与 diff。
 
-> 状态：**M0 钉子**（第 1 周交付）。定位与完整路线图见 dsh-cc-tui 仓库 `docs/desktop-plan.md`。
+> 状态：**M0 已钉穿**（headless + 桌面真 key 流式全通），现进入 **M1/M2**：core 长出
+> wire-native transcript reducer，渲染层换为 Vite + React 19（Markdown/思考折叠/工具卡片/指标）。
+> 定位与完整路线图见 dsh-cc-tui 仓库 `docs/desktop-plan.md`。
 > 差异化：不做官方 Web UI 的壳 —— 目标是全生态唯一的 CC 级交互桌面端。
 
-## 架构（M0 形态）
+## 架构（M0→M2 形态）
 
 ```
 Electron App
 ├─ Main Process        窗口 / IPC 中继 / 生命周期（src/main）
 ├─ Utility Process     Agent Host：in-process boot 整棵 DSH cordis 树，
 │                      无 TTY、无 HTTP 端口（崩溃隔离，OOM 不拖垮 UI）
-└─ Renderer            M0 spike 窗口（纯 DOM；react-dom 移植是 M2）
+└─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
+                       思考折叠、工具卡片、model/token 指标；旧 DOM spike 留作 fallback
 
-三包结构（npm workspaces）：
-packages/core      @dsh-cc/core     bridge 协议（M1 起承接 channel/commands 视图模型）
+三包结构（pnpm workspaces）：
+packages/core      @dsh-cc/core     bridge 协议 + transcript reducer（wire 事件→视图模型）
 packages/host      @dsh-cc/host     cc-desktop-host 插件 + boot 链路 + headless 钉子
-packages/desktop   @dsh-cc/desktop  Electron 壳（零构建 ESM）
+packages/desktop   @dsh-cc/desktop  Electron 壳 + React 渲染层（Vite 构建）
 ```
+
+**视图派生只写一份**：`packages/core/src/transcript.ts` 把序列化 `session/event` 流折叠成
+行/状态/指标（对齐 dsh-cc-tui `channel.ts` 的行模型与节流语义）。渲染层只消费该状态。
 
 boot 链路复刻 dsh-cc-tui `scripts/run.ts`，但锚点全部换成 **npm 安装包**
 （无需 DSH 源码快照）：dsh-base 补丁层 → windows 补丁层（win32）→
@@ -57,13 +63,16 @@ $env:DEEPSEEK_API_KEY = "sk-..."               # 仅当前窗口有效
 npm run headless "你好，介绍一下你自己"
 npm run headless -- --json "hi"  # 协议信封模式（stdout JSON lines）
 
-# 2. M0 钉子 B：Electron 窗口流式输出
+# 2. M0 钉子 B：Electron 窗口流式输出（desktop 会自动先 build + ui:build）
 npm run desktop
-npm run probe:desktop   # 无窗口版桌面 boot 探针（假 key + 临时会话库，可随时跑）
+npm run probe:desktop      # 无窗口：桌面 boot + 发一枪全回环（假 key，401 收尾即 PASS）
+npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
+npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
 
-# 3. M0 验证脚本
-npm run check:native    # sqlite 后端 ABI（node:sqlite 内置，无原生绑定）
-npm run bench:ipc       # IPC 吞吐/延迟（burst + 100msg/s paced）
+# 3. 验证脚本
+npm run check:native       # sqlite 后端 ABI（node:sqlite 内置，无原生绑定）
+npm run bench:ipc          # IPC 吞吐/延迟（burst + 100msg/s paced）
+node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 API）
 ```
 
 > **密钥卫生**：`DEEPSEEK_API_KEY` 只从环境/`.env` 读取，`.env` 已被 gitignore。
@@ -90,10 +99,11 @@ npm run bench:ipc       # IPC 吞吐/延迟（burst + 100msg/s paced）
 - [x] `npm run probe:desktop`：Electron 运行时（内嵌 Node 24）boot 全通，packages/host 在 boot 后完好
 - [ ] TUI 会话 `--resume` 互通抽测（桌面发起 → `dsh-cc --resume` 接续）
 
-## 已知限制（M0）
+## 已知限制（M0→M2）
 
-- 问卷（ask_user_question）未接线：模型提问会挂起，M2 随 core 抽取补齐。
-- 斜杠命令/rewind/状态栏指标：M2–M3。
+- 问卷（ask_user_question）未接线：模型提问会挂起，随 M2 补齐。
+- 斜杠命令/rewind/会话历史侧栏：M2–M3。
+- 状态栏指标已上（model/token/context），上下文分段进度条、TPS 仪表：M3。
 - 双端同时打开同一会话无锁：M2 加会话锁，当前请单端使用。
 - Electron 壳暂无托盘/自动更新/签名：M5。
 

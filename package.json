@@ -13,12 +13,15 @@
   ],
   "scripts": {
     "build": "tsc -b packages/core packages/host",
+    "ui:build": "vite build --config packages/desktop/vite.config.ts",
     "headless": "npm run build && node --expose-internals --import tsx/esm packages/host/src/headless.ts",
     "headless:built": "node --expose-internals packages/host/lib/headless.js",
-    "desktop": "npm run build && electron packages/desktop",
+    "desktop": "npm run build && npm run ui:build && electron packages/desktop",
     "bench:ipc": "node scripts/bench-ipc.mjs",
     "check:native": "node scripts/check-native-abi.mjs",
-    "probe:desktop": "electron scripts/probe-desktop-boot.mjs"
+    "probe:desktop": "electron scripts/probe-desktop-boot.mjs",
+    "probe:ui": "npm run ui:build && electron scripts/probe-desktop-ui.mjs",
+    "probe:ui-render": "npm run ui:build && electron scripts/probe-ui-render.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
