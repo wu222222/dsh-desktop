@@ -1,4 +1,5 @@
 import { store } from '../store'
+import { ContextBar, TpsBadge } from './StatusMetrics'
 
 const STATUS_LABEL: Record<string, string> = {
   booting: 'booting…',
@@ -8,17 +9,8 @@ const STATUS_LABEL: Record<string, string> = {
   error: 'error',
 }
 
-function fmtTok(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M'
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'k'
-  return String(n)
-}
-
 export function Topbar() {
   const m = store.state.metrics
-  const used = m.lastUsage
-    ? (m.lastUsage.inputTokens ?? 0) + (m.lastUsage.cacheReadTokens ?? 0) + (m.lastUsage.cacheWriteTokens ?? 0)
-    : 0
   const title = store.state.title || (store.sessionId ? store.sessionId.slice(0, 8) + '…' : '')
 
   return (
@@ -32,14 +24,11 @@ export function Topbar() {
       <div className="metrics">
         {m.model ? <span className="metric">{m.model}</span> : null}
         {m.reasoningEffort ? <span className="metric">effort {m.reasoningEffort}</span> : null}
-        {m.contextWindow != null && used > 0 ? (
-          <span className="metric">
-            ctx {fmtTok(used)}/{fmtTok(m.contextWindow)}
-          </span>
-        ) : null}
+        <ContextBar />
+        <TpsBadge />
         {m.totalOutputTokens > 0 ? (
           <span className="metric">
-            ↑{fmtTok(m.totalInputTokens)} ↓{fmtTok(m.totalOutputTokens)}
+            ↑{m.totalInputTokens >= 1_000 ? (m.totalInputTokens / 1_000).toFixed(1) + 'k' : m.totalInputTokens} ↓{m.totalOutputTokens >= 1_000 ? (m.totalOutputTokens / 1_000).toFixed(1) + 'k' : m.totalOutputTokens}
           </span>
         ) : null}
       </div>

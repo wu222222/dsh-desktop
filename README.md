@@ -18,7 +18,7 @@ Electron App
 │                      + Desktop-only 会话锁（attach/resume 前按 sessionId 加锁）
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
                        思考折叠、工具卡片、问卷面板、锁占用提示、会话历史侧栏、
-                       斜杠命令菜单、model/token 指标
+                       斜杠命令菜单、上下文分段进度条、TPS 仪表
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer + 命令注册表（唯一真源）
@@ -61,6 +61,12 @@ SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期�
 `ctx.agents.create({ seed, meta: { parentSession, seedLength } })` → 安装
 ModelSelection → 全部成功后才释放原会话锁。任一步失败都清理临时 Agent/新锁，
 原会话保持在线；结果中会说明临时分支是否按官方 dispose 语义移除。
+
+**上下文 + TPS**：指标只在 `@dsh-cc/core` reducer 派生，UI 只展示。
+真实 DeepSeek usage 确认 `inputTokens` 与 `cacheReadTokens`/`cacheWriteTokens`
+**不重叠**；进度条使用最近一次请求快照，分为有效输入 / 缓存 / 输出 / 剩余空间，
+数据缺失显示未知。TPS 只用真实 output-token 增量 ÷ 生成耗时；推理、工具等待、
+审批等待不计时；流中没有实时 token 数据时显示 `tps —`，回合结束后才给出准确值。
 
 ## 快速上手（Windows 优先）
 
@@ -105,6 +111,10 @@ npm run probe:session-sidebar-ui   # 无窗口：侧栏渲染 + 行点击复用 
 npm run probe:rewind-boundary     # 无窗口：闭合回合边界计算（无 API）
 npm run probe:rewind-host         # 无窗口：fork 分支 + 原会话不变 + 锁流转
 npm run probe:rewind-ui           # 无窗口：用户行 ↶ 按钮 + 命令菜单
+npm run probe:metrics-reducer     # 无窗口：usage 去重/上下文快照/TPS 算法
+npm run probe:metrics-replay      # 无窗口：真实会话回放验证
+npm run probe:status-ui           # 无窗口：分段进度条 + TPS 渲染
+npm run probe:reducer-perf        # 无窗口：60k 事件性能预算
 npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
 npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
 
@@ -141,7 +151,6 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 ## 已知限制（M0→M2）
 
 - 会话锁只覆盖 **Desktop 实例之间**；TUI/Web 等其他客户端不在保护范围。
-- 状态栏指标已上（model/token/context），上下文分段进度条、TPS 仪表：M3。
 - Electron 壳暂无托盘/自动更新/签名：M5。
 
 ## License

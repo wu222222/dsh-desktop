@@ -46,6 +46,23 @@ html, body, #root {
 .metrics { display: flex; align-items: center; gap: 12px; color: var(--text-subtle); font-size: 12px; flex: 1; justify-content: center; flex-wrap: wrap; }
 .metric { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
+/* reducer-derived context segmented bar */
+.contextbar {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 170px; max-width: 260px;
+  border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; overflow: hidden;
+  background: var(--bg-input); font-variant-numeric: tabular-nums;
+}
+.contextbar .seg { display: inline-block; height: 8px; border-radius: 4px; flex-grow: 0; flex-shrink: 1; flex-basis: 0%; }
+.seg-input { background: var(--mist); }
+.seg-cache { background: var(--mist-soft); opacity: 0.75; }
+.seg-output { background: var(--ok); }
+.seg-free { background: #2a333f; }
+.contextbar.overflow { border-color: var(--warn); }
+.contextbar.overflow .seg-output { background: var(--error); }
+.contextbar-label { color: var(--text-subtle); font-size: 11px; margin-left: 4px; }
+.context-metric { color: var(--text-subtle); }
+.tps { color: var(--mist-soft); }
+
 .status { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .session-label { color: var(--text-subtle); font-size: 12px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); white-space: nowrap; }

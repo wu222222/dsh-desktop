@@ -32,6 +32,28 @@ export interface RequestUsage {
   reasoningTokens?: number
 }
 
+/**
+ * Current-context snapshot derived from the LATEST request usage — never from
+ * cumulative session totals. Missing fields stay `undefined`; renderers must
+ * show unknown rather than fabricate percentages.
+ */
+export interface ContextSnapshot {
+  status: 'unknown' | 'partial' | 'known'
+  /** Advertised model window from request/context. */
+  window?: number
+  /** Uncached new prompt input. */
+  inputTokens?: number
+  /** cacheRead + cacheWrite (both are disjoint from inputTokens). */
+  cacheTokens?: number
+  /** Output tokens of the latest request. */
+  outputTokens?: number
+  /** Event seq that produced the snapshot. */
+  asOfSeq?: number
+}
+
+/** TPS measurement state. Only `measured` may carry a number. */
+export type TpsStatus = 'idle' | 'streaming' | 'measured' | 'error' | 'unknown'
+
 /** Tool-call card state machine: running → ok | error (settled by tool/result). */
 export interface ToolCardState {
   callId: string
@@ -80,6 +102,11 @@ export interface TranscriptMetrics {
   totalOutputTokens: number
   /** Usage of the most recent request (describes the CURRENT context). */
   lastUsage?: RequestUsage
+  /** Current-context breakdown for the segmented progress bar. */
+  context: ContextSnapshot
+  /** Accurate output TPS of the LAST completed turn (tokens / second). */
+  tpsLast?: number
+  tpsStatus: TpsStatus
 }
 
 export interface TranscriptState {
@@ -99,6 +126,15 @@ export interface TranscriptState {
   _reasoning?: TranscriptRow
   /** callId → open tool row. */
   _toolCards: Map<string, TranscriptRow>
+  /** Deduplicate the usage chunk + settled message pair (same turn/step). */
+  _usageSeen: Set<string>
+  /** TPS folding: generation-time segments exclude reasoning/tool/approval. */
+  _tps: {
+    turnOutputTokens: number
+    generationMs: number
+    segmentStart?: number
+    lastTextTime?: number
+  }
 }
 
 const ARGS_PREVIEW_LIMIT = 160
@@ -108,13 +144,25 @@ export function createTranscriptState(): TranscriptState {
   return {
     rows: [],
     working: false,
-    metrics: { totalInputTokens: 0, totalOutputTokens: 0 },
+    metrics: {
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      context: { status: 'unknown' },
+      tpsStatus: 'idle',
+    },
     title: undefined,
     error: undefined,
     _nextId: 1,
     _streaming: undefined,
     _reasoning: undefined,
     _toolCards: new Map(),
+    _usageSeen: new Set(),
+    _tps: {
+      turnOutputTokens: 0,
+      generationMs: 0,
+      segmentStart: undefined,
+      lastTextTime: undefined,
+    },
   }
 }
 
@@ -182,18 +230,88 @@ function settleStreaming(state: TranscriptState): void {
   }
 }
 
-function applyUsage(state: TranscriptState, usage: unknown): void {
+/** Accept a finite non-negative numeric token field, else undefined. */
+function numField(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+/** Apply one usage observation. The same turn/step may be emitted twice
+ * (streaming `usage` chunk + settled `assistant/message`); totals and TPS
+ * output only count the FIRST observation, while `lastUsage` and the context
+ * snapshot always follow the latest observation. */
+function applyUsage(
+  state: TranscriptState,
+  usage: unknown,
+  wire: SessionEventWire,
+  scope: { turn?: number; step?: number },
+): void {
   if (usage === null || typeof usage !== 'object') return
   const u = usage as Partial<RequestUsage>
-  state.metrics.totalInputTokens += u.inputTokens ?? 0
-  state.metrics.totalOutputTokens += u.outputTokens ?? 0
-  state.metrics.lastUsage = {
-    inputTokens: u.inputTokens ?? 0,
-    outputTokens: u.outputTokens ?? 0,
-    cacheReadTokens: u.cacheReadTokens ?? 0,
-    cacheWriteTokens: u.cacheWriteTokens ?? 0,
-    reasoningTokens: u.reasoningTokens ?? 0,
+  const inputTokens = numField(u.inputTokens)
+  const outputTokens = numField(u.outputTokens)
+  const cacheReadTokens = numField(u.cacheReadTokens)
+  const cacheWriteTokens = numField(u.cacheWriteTokens)
+  const reasoningTokens = numField(u.reasoningTokens)
+
+  const usageRecord: RequestUsage = {
+    inputTokens: inputTokens ?? 0,
+    outputTokens: outputTokens ?? 0,
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
   }
+  state.metrics.lastUsage = usageRecord
+
+  const hasCache = cacheReadTokens !== undefined && cacheWriteTokens !== undefined
+  const cacheTokens = hasCache ? cacheReadTokens + cacheWriteTokens : undefined
+  const window = numField(state.metrics.contextWindow)
+  state.metrics.context = {
+    status:
+      inputTokens !== undefined &&
+      outputTokens !== undefined &&
+      cacheTokens !== undefined &&
+      window !== undefined
+        ? 'known'
+        : inputTokens !== undefined || outputTokens !== undefined || cacheTokens !== undefined
+          ? 'partial'
+          : 'unknown',
+    ...(window !== undefined ? { window } : {}),
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cacheTokens !== undefined ? { cacheTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    asOfSeq: typeof wire.seq === 'number' ? wire.seq : undefined,
+  }
+
+  const key = scope.turn !== undefined && scope.step !== undefined
+    ? `${scope.turn}:${scope.step}`
+    : `seq:${String(wire.seq)}`
+  if (state._usageSeen.has(key)) return
+  state._usageSeen.add(key)
+  state.metrics.totalInputTokens += inputTokens ?? 0
+  state.metrics.totalOutputTokens += outputTokens ?? 0
+  state._tps.turnOutputTokens += outputTokens ?? 0
+}
+
+// ── TPS timing (monotonic within the log; event time ms) ──
+
+function noteTextDelta(state: TranscriptState, time: number | undefined): void {
+  if (time === undefined) return
+  if (state._tps.segmentStart === undefined) {
+    state._tps.segmentStart = time
+    state._tps.lastTextTime = time
+    return
+  }
+  // Out-of-order timestamps can never shorten an open generation segment.
+  state._tps.lastTextTime = Math.max(state._tps.lastTextTime ?? time, time)
+}
+
+function closeTextSegment(state: TranscriptState): void {
+  const { segmentStart, lastTextTime } = state._tps
+  state._tps.segmentStart = undefined
+  state._tps.lastTextTime = undefined
+  if (segmentStart === undefined || lastTextTime === undefined) return
+  const duration = lastTextTime - segmentStart
+  if (duration > 0) state._tps.generationMs += duration
 }
 
 /**
@@ -221,16 +339,23 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
         | { type?: unknown; text?: unknown; usage?: unknown }
         | undefined
       if (chunk === undefined || chunk === null) break
+      const scope = {
+        turn: typeof data.turn === 'number' ? data.turn : undefined,
+        step: typeof data.step === 'number' ? data.step : undefined,
+      }
       if (chunk.type === 'text-delta') {
         if (typeof chunk.text === 'string' && chunk.text !== '') {
           ensureStreaming(state, seq).text += chunk.text
         }
+        noteTextDelta(state, time)
+        const endTime = (wire as { _tpsEndTime?: unknown })._tpsEndTime
+        if (typeof endTime === 'number') noteTextDelta(state, endTime)
       } else if (chunk.type === 'reasoning-delta') {
         if (typeof chunk.text === 'string' && chunk.text !== '') {
           ensureReasoning(state, seq).text += chunk.text
         }
       } else if (chunk.type === 'usage') {
-        applyUsage(state, chunk.usage)
+        applyUsage(state, chunk.usage, wire, scope)
       }
       // block-start / block-end / tool-call-delta / finish are intentionally
       // ignored: usage rides assistant/message (and the usage chunk above),
@@ -252,11 +377,18 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
         state._reasoning.streaming = false
         state._reasoning = undefined
       }
-      if (data.usage !== undefined) applyUsage(state, data.usage)
+      closeTextSegment(state)
+      if (data.usage !== undefined) {
+        applyUsage(state, data.usage, wire, {
+          turn: typeof data.turn === 'number' ? data.turn : undefined,
+          step: typeof data.step === 'number' ? data.step : undefined,
+        })
+      }
       break
     }
 
     case 'tool/call': {
+      closeTextSegment(state)
       const name = typeof data.name === 'string' ? data.name : '?'
       // ask_user_question renders via the (future) question surface, not a card.
       if (name === 'ask_user_question') break
@@ -300,23 +432,56 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
     case 'turn/start': {
       state.working = true
       state.error = undefined
+      state._tps.turnOutputTokens = 0
+      state._tps.generationMs = 0
+      state._tps.segmentStart = undefined
+      state._tps.lastTextTime = undefined
+      state.metrics.tpsStatus = 'streaming'
+      // Current-context composition is unknown until this request's usage
+      // arrives; the window may already be known from request/context.
+      state.metrics.context = {
+        status: 'unknown',
+        ...(numField(state.metrics.contextWindow) !== undefined
+          ? { window: state.metrics.contextWindow }
+          : {}),
+      }
       break
     }
 
     case 'turn/end': {
       settleStreaming(state)
+      closeTextSegment(state)
       state.working = false
       const reason = data.reason as
         | { kind?: unknown; error?: { message?: unknown } }
         | undefined
+      const kind = reason?.kind
       if (reason !== undefined && reason !== null) {
-        if (reason.kind === 'error') {
+        if (kind === 'error') {
           const message = reason.error?.message
           state.error = typeof message === 'string' ? message : 'turn ended with an error'
           pushRow(state, { kind: 'notice', text: `turn error · ${state.error}`, seq })
-        } else if (reason.kind === 'aborted' || reason.kind === 'interrupted') {
+        } else if (kind === 'aborted' || kind === 'interrupted') {
           pushRow(state, { kind: 'interrupt', text: 'Interrupted', seq })
         }
+      }
+
+      // Only a COMPLETED turn with real output tokens and a positive,
+      // measured generation interval may produce a TPS number. Error/aborted
+      // turns and token-less streams stay unknown — never a fabricated rate.
+      if (
+        kind === 'completed' &&
+        state._tps.turnOutputTokens > 0 &&
+        state._tps.generationMs > 0
+      ) {
+        state.metrics.tpsLast = (state._tps.turnOutputTokens * 1000) / state._tps.generationMs
+        state.metrics.tpsStatus = 'measured'
+      } else if (kind === 'error' || kind === 'aborted' || kind === 'interrupted') {
+        state.metrics.tpsLast = undefined
+        state.metrics.tpsStatus = 'error'
+      } else {
+        state.metrics.tpsLast = undefined
+        state.metrics.tpsStatus = 'unknown'
       }
       break
     }
@@ -330,6 +495,14 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
           state.metrics.reasoningEffort = config.reasoningEffort
         }
       }
+      // New request: the previous usage snapshot no longer describes THIS
+      // request's context until its usage event lands.
+      state.metrics.context = {
+        status: 'unknown',
+        ...(numField(state.metrics.contextWindow) !== undefined
+          ? { window: state.metrics.contextWindow }
+          : {}),
+      }
       break
     }
 
@@ -337,8 +510,25 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       if (typeof data.contextWindow === 'number') state.metrics.contextWindow = data.contextWindow
       if (typeof data.model === 'string') state.metrics.model = data.model
       if (typeof data.provider === 'string') state.metrics.provider = data.provider
+      const contextWindow = numField(data.contextWindow)
+      state.metrics.context = {
+        status: 'unknown',
+        ...(contextWindow !== undefined ? { window: contextWindow } : {}),
+      }
       break
     }
+
+    case 'compaction/summary':
+    case 'compaction/start':
+      // Compact changes the current composition/window semantics; wait for
+      // the next usage snapshot instead of reusing the old one.
+      state.metrics.context = {
+        status: 'unknown',
+        ...(numField(state.metrics.contextWindow) !== undefined
+          ? { window: state.metrics.contextWindow }
+          : {}),
+      }
+      break
 
     case 'session/title': {
       if (typeof data.title === 'string' && data.title !== '') state.title = data.title
@@ -372,7 +562,14 @@ export function coalesceReplayedEvents(events: SessionEventWire[]): SessionEvent
         if (typeof chunk.text === 'string') text += chunk.text
         i++
       }
-      out.push({ ...head, data: { ...(head.data as object), chunk: { type: subtype, index: 0, text } } })
+      const last = events[i - 1]
+      // Preserve the FIRST and LAST delta timestamps: the reducer derives
+      // TPS generation time from the text-event span.
+      out.push({
+        ...head,
+        _tpsEndTime: typeof last?.time === 'number' ? last.time : undefined,
+        data: { ...(head.data as object), chunk: { type: subtype, index: 0, text } },
+      })
     } else {
       out.push(head)
       i++

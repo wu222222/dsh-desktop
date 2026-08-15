@@ -32,6 +32,10 @@
     "probe:rewind-boundary": "node scripts/probe-rewind-boundary.mjs",
     "probe:rewind-host": "npm run build && electron scripts/probe-rewind-host.mjs",
     "probe:rewind-ui": "npm run ui:build && electron scripts/probe-rewind-ui.mjs",
+    "probe:metrics-reducer": "node scripts/probe-metrics-reducer.mjs",
+    "probe:metrics-replay": "node scripts/probe-metrics-replay.mjs",
+    "probe:status-ui": "npm run ui:build && electron scripts/probe-status-ui.mjs",
+    "probe:reducer-perf": "node scripts/probe-reducer-perf.mjs",
     "probe:ui": "npm run ui:build && electron scripts/probe-desktop-ui.mjs",
     "probe:ui-render": "npm run ui:build && electron scripts/probe-ui-render.mjs",
     "probe:e2e": "npm run build && npm run ui:build && electron scripts/probe-desktop-e2e.mjs"
