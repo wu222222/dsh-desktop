@@ -91,13 +91,13 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 
 ## M0 验收清单
 
-- [ ] `npm run headless "…"` 完成一轮流式对话（无 TTY）
-- [ ] `npm run desktop` 窗口内看到流式回复（纯文本即可）
+- [x] `npm run headless "…"` 完成一轮流式对话（无 TTY）
+- [x] `npm run desktop` 窗口内看到流式回复（纯文本即可）
 - [x] `npm run check:native` 通过（已在 Windows x64 / Node 22.15 实机通过：node:sqlite 无原生绑定，ABI 免疫）；失败则用 JSONL 逃生门复跑并记录
 - [x] `npm run bench:ipc` paced 段 max rtt < 50ms（实测 7.19ms；burst 78k 信封/秒）
 - [x] 假 key boot 冒烟：cordis 树 headless 全量启动，DeepSeek 真实 401 穿透全链路（退出码 1）
 - [x] `npm run probe:desktop`：Electron 运行时（内嵌 Node 24）boot 全通，packages/host 在 boot 后完好
-- [ ] TUI 会话 `--resume` 互通抽测（桌面发起 → `dsh-cc --resume` 接续）
+- [x] TUI 会话 `--resume` 互通抽测（桌面发起 → `dsh-cc --resume` 接续）
 
 ## 已知限制（M0→M2）
 
