@@ -22,7 +22,8 @@
     "check:native": "node scripts/check-native-abi.mjs",
     "probe:desktop": "electron scripts/probe-desktop-boot.mjs",
     "probe:ui": "npm run ui:build && electron scripts/probe-desktop-ui.mjs",
-    "probe:ui-render": "npm run ui:build && electron scripts/probe-ui-render.mjs"
+    "probe:ui-render": "npm run ui:build && electron scripts/probe-ui-render.mjs",
+    "probe:e2e": "npm run build && npm run ui:build && electron scripts/probe-desktop-e2e.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

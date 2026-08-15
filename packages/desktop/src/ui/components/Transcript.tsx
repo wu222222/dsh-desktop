@@ -16,7 +16,11 @@ export function Transcript() {
   return (
     <main className="transcript" ref={ref} aria-live="polite">
       {rows.length === 0 ? (
-        <div className="notice">等待 Agent Host 启动（cordis 树 boot 中）…</div>
+        <div className="notice">
+          {store.status === 'booting'
+            ? '等待 Agent Host 启动（cordis 树 boot 中）…'
+            : '会话已就绪 — 在下方输入消息，开始对话'}
+        </div>
       ) : null}
       {rows.map((row) => (
         <RowView key={row.id} row={row} />
