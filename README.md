@@ -51,10 +51,16 @@ SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期�
 | `/resume <sessionId>` | 先锁定目标会话再切换；失败保持当前会话 |
 | `/compact` | 仅调用官方 `ctx.compaction.compactNow()`；无后端时明确报错 |
 | `/model [modelId]` | 无参数列出模型；带参数走官方 `installModelSelection()`，下一请求生效，不改历史 |
+| `/rewind <seq>` | 只允许已闭合回合锚点；用户消息截止到其之前最近的 `turn/end`，用官方 fork seed 创建新分支，原会话永不删除/截断 |
 
 **会话历史侧栏**：顶栏「会话」打开。数据只走官方 `ctx.sessionQuery.listSessions()`
 + `readTitleSnapshots()`；支持分页、id/目录/标题搜索、时间与 live/persisted 状态展示。
 点击任意一行复用现有 `/resume <sessionId>` 原子切换流程（先锁目标、成功再释放旧锁）。
+
+**Rewind 原子性**：`/rewind`（或用户消息行的 ↶ 按钮）先锁定新分支 → 官方
+`ctx.agents.create({ seed, meta: { parentSession, seedLength } })` → 安装
+ModelSelection → 全部成功后才释放原会话锁。任一步失败都清理临时 Agent/新锁，
+原会话保持在线；结果中会说明临时分支是否按官方 dispose 语义移除。
 
 ## 快速上手（Windows 优先）
 
@@ -96,6 +102,9 @@ npm run probe:command-host     # 无窗口：/new /resume /model /help 真 Host 
 npm run probe:command-ui       # 无窗口：斜杠菜单渲染 + 命令不进模型
 npm run probe:session-sidebar-host # 无窗口：会话列表分页/搜索 + 锁冲突下切换保持当前
 npm run probe:session-sidebar-ui   # 无窗口：侧栏渲染 + 行点击复用 /resume
+npm run probe:rewind-boundary     # 无窗口：闭合回合边界计算（无 API）
+npm run probe:rewind-host         # 无窗口：fork 分支 + 原会话不变 + 锁流转
+npm run probe:rewind-ui           # 无窗口：用户行 ↶ 按钮 + 命令菜单
 npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
 npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
 
@@ -132,7 +141,6 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 ## 已知限制（M0→M2）
 
 - 会话锁只覆盖 **Desktop 实例之间**；TUI/Web 等其他客户端不在保护范围。
-- rewind 时间回溯：M2–M3（规划中，原会话永不删除/截断）。
 - 状态栏指标已上（model/token/context），上下文分段进度条、TPS 仪表：M3。
 - Electron 壳暂无托盘/自动更新/签名：M5。
 

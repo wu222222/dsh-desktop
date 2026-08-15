@@ -1,11 +1,26 @@
 import { useMemo } from 'react'
 import type { TranscriptRow } from '@dsh-cc/core'
 import { renderMarkdown } from '../markdown'
+import { store } from '../store'
 
 export function RowView({ row }: { row: TranscriptRow }) {
   switch (row.kind) {
     case 'user':
-      return <div className="row user">{row.text}</div>
+      return (
+        <div className="row user">
+          <span className="user-text">{row.text}</span>
+          {typeof row.seq === 'number' ? (
+            <button
+              type="button"
+              className="rewind-btn"
+              title={`/rewind ${row.seq} — 从该消息之前最近的已闭合回合创建新分支`}
+              onClick={() => store.runCommand(`/rewind ${row.seq}`)}
+            >
+              ↶
+            </button>
+          ) : null}
+        </div>
+      )
     case 'assistant':
       return <AssistantRow row={row} />
     case 'reasoning':

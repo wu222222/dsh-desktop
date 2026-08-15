@@ -9,14 +9,15 @@ import {
   type AgentHandle,
   type ModelSelectionRef,
 } from '@deepseek-ai/dsh-agent'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
 import type {} from '@deepseek-ai/dsh-session-query'
-import { helpText, parseSlashCommand, toWireEvent } from '@dsh-cc/core'
+import { helpText, parseSlashCommand, toWireEvent, type SessionEventWire } from '@dsh-cc/core'
 import { getBridge } from './bridge-slot.js'
 import { QuestionBridge } from './questions.js'
+import { findRewindBoundary } from './rewind.js'
 import { SessionLockManager, type SessionLockHandle, type SessionLockOwner } from './session-lock.js'
 
 export const name = 'cc-desktop-host'
@@ -185,7 +186,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   /** Publish a fully-created replacement and release the previous session
    * lock only after the old agent is torn down. The replacement was locked
-   * BEFORE this call, so there is no unlocked gap. */
+   * BEFORE this call, so there is no unlocked gap.
+   *
+   * ATOMICITY: the new agent's model selection is installed BEFORE any old
+   * state is mutated. If installModelSelection throws, the old agent remains
+   * attached and the old lock remains held; the caller owns cleanup of the
+   * already-created replacement. */
   const switchTo = async (next: {
     agent: Agent
     handle?: AgentHandle
@@ -196,6 +202,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     model: string
   }): Promise<void> => {
     const oldLock = currentLock
+    const previousSelection = modelSelection.current
+    modelSelection.current = { provider: next.provider, model: next.model }
+    let installed: () => void
+    try {
+      installed = installModelSelection(next.agent.ctx, modelSelection)
+    } catch (error) {
+      modelSelection.current = previousSelection
+      throw error
+    }
+
     await disposeCurrentAgent()
     oldLock?.release()
 
@@ -203,8 +219,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     currentHandle = next.handle
     currentLock = next.lock
     currentSessionId = next.sessionId
-    modelSelection.current = { provider: next.provider, model: next.model }
-    disposeModelSelection = installModelSelection(next.agent.ctx, modelSelection)
+    disposeModelSelection = installed
     questionBridge.attach(next.sessionId)
     bridge.emit({
       v: 1,
@@ -532,6 +547,110 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           }
           return
         }
+        case 'rewind': {
+          if (currentAgent === undefined || currentSessionId === undefined) {
+            emitCommandResult(requestId, spec.id, 'error', '当前没有已连接的会话')
+            return
+          }
+          const targetSeq = Number(parsed.args.trim())
+          const originalId = currentSessionId
+          let snapshot
+          try {
+            snapshot = await ctx.sessionQuery.readSession(SessionId(originalId))
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            emitCommandResult(requestId, spec.id, 'error', `读取原会话失败，保持当前会话：${message}`)
+            return
+          }
+          const boundary = findRewindBoundary(snapshot.events as unknown as SessionEventWire[], targetSeq)
+          if (!boundary.ok) {
+            emitCommandResult(requestId, spec.id, 'error', `回退失败，保持当前会话：${boundary.detail}`)
+            return
+          }
+
+          // 1. Lock the NEW branch while the original lock is still held.
+          const branchId = SessionId(randomUUID())
+          const acquired = locks.acquire(branchId)
+          if (!acquired.ok) {
+            emitCommandResult(
+              requestId,
+              spec.id,
+              'error',
+              acquired.reason === 'locked'
+                ? `新分支锁冲突（${acquired.owner?.pid ?? '未知'}），保持当前会话`
+                : `无法锁定新分支，保持当前会话：${acquired.message}`,
+            )
+            return
+          }
+
+          // 2. Create the official fork seed. On failure DSH's create
+          //    transaction rolls the temporary agent back; release the lock
+          //    and keep the original session untouched.
+          const provider = modelSelection.current?.provider ?? 'deepseek-official'
+          const model = modelSelection.current?.model ?? 'deepseek-v4-flash'
+          let created: AgentHandle
+          try {
+            created = await ctx.agents.create({
+              sessionId: branchId,
+              meta: {
+                cwd: meta.cwd,
+                parentSession: SessionId(originalId),
+                seedLength: boundary.seed.length,
+              },
+              seed: boundary.seed as unknown as readonly SessionEvent[],
+              agentOptions: { provider, model },
+            })
+          } catch (error) {
+            acquired.handle.release()
+            const message = error instanceof Error ? error.message : String(error)
+            emitCommandResult(
+              requestId,
+              spec.id,
+              'error',
+              `官方 fork create 已回滚临时 Agent，原会话未动：${message}`,
+            )
+            return
+          }
+
+          // 3. Attach: model selection is installed BEFORE the old lock is
+          //    released (switchTo contract). On failure, dispose the temp
+          //    agent and release the new lock; the original stays attached.
+          try {
+            await switchTo({
+              agent: created.agent,
+              handle: created,
+              lock: acquired.handle,
+              sessionId: branchId,
+              resumed: false,
+              provider,
+              model,
+            })
+          } catch (error) {
+            acquired.handle.release()
+            let cleanupNote = '官方 dispose 会移除临时 Agent 的会话记录'
+            try {
+              await created.dispose()
+            } catch {
+              cleanupNote = '临时 Agent 清理失败，可能需要租约过期后手动处理'
+            }
+            const message = error instanceof Error ? error.message : String(error)
+            emitCommandResult(
+              requestId,
+              spec.id,
+              'error',
+              `新分支 attach 失败，已清理临时 Agent（${cleanupNote}），原会话保持在线：${message}`,
+            )
+            return
+          }
+
+          emitCommandResult(
+            requestId,
+            spec.id,
+            'ok',
+            `已从 seq=${targetSeq} 创建新分支 ${branchId.slice(0, 8)}…（seed 截止 seq=${boundary.endSeq}）；原会话 ${originalId.slice(0, 8)}… 未删除、未截断`,
+          )
+          return
+        }
         default:
           emitCommandResult(requestId, spec.id, 'error', '命令执行器未实现该命令')
       }
@@ -680,4 +799,4 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await attachSession(requestedSessionId)
 }
 
-const COMMAND_IDS_HELP = '/help /new /resume /compact /model'
+const COMMAND_IDS_HELP = '/help /new /resume /compact /model /rewind'

@@ -16,7 +16,7 @@ export function Composer() {
     const parsed = parseSlashCommand(raw)
     if (!parsed.ok) {
       if (parsed.reason === 'unknown') {
-        store.rejectLocalCommand(`未知命令 /${parsed.command}。可用：/help /new /resume /compact /model`)
+        store.rejectLocalCommand(`未知命令 /${parsed.command}。可用：/help /new /resume /compact /model /rewind`)
       } else if (parsed.reason === 'missing-args') {
         store.rejectLocalCommand(`缺少参数。用法：${parsed.spec.usage}`)
       } else if (parsed.reason === 'extra-args') {

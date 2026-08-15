@@ -12,7 +12,7 @@ function check(name, cond) {
   if (!cond) failures++
 }
 
-check('registry contains the first five commands', COMMAND_SPECS.map((s) => s.id).join(',') === 'help,new,resume,compact,model')
+check('registry contains the first six commands', COMMAND_SPECS.map((s) => s.id).join(',') === 'help,new,resume,compact,model,rewind')
 
 const help = parseSlashCommand('/help')
 check('/help parses without args', help.ok && help.spec.id === 'help')
@@ -35,7 +35,7 @@ check('extra arg is rejected', !extra.ok && extra.reason === 'extra-args' && ext
 const unknown = parseSlashCommand('/nope')
 check('unknown command is rejected with suggestions', !unknown.ok && unknown.reason === 'unknown' && Array.isArray(unknown.suggestions))
 
-check('menu prefix-match narrows commands', matchCommands('/r').length === 1 && matchCommands('/r')[0].id === 'resume')
+check('menu prefix-match narrows commands', matchCommands('/r').length === 2 && matchCommands('/r').some((s) => s.id === 'resume') && matchCommands('/r').some((s) => s.id === 'rewind'))
 check('empty slash menu shows everything', matchCommands('/').length === COMMAND_SPECS.length)
 check('exact command with args stays in menu', matchCommands('/resume abc').length === 1)
 

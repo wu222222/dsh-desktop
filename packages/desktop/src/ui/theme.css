@@ -60,7 +60,14 @@ html, body, #root {
 .row.user {
   background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px;
   padding: 8px 12px; color: var(--text); white-space: pre-wrap;
+  display: flex; align-items: flex-start; gap: 10px;
 }
+.user-text { flex: 1; white-space: pre-wrap; }
+.rewind-btn {
+  flex: none; background: transparent; color: var(--text-subtle); border: 1px solid var(--border);
+  border-radius: 8px; width: 26px; height: 26px; cursor: pointer; font: inherit;
+}
+.rewind-btn:hover { color: var(--mist); border-color: var(--mist-dim); }
 .row.assistant { padding: 2px 2px; }
 .row.notice { color: var(--text-subtle); font-size: 12px; white-space: pre-wrap; }
 .row.notice.interrupt { color: var(--warn); }

@@ -8,7 +8,7 @@
  * and argument mistakes are rejected before they can reach the Host.
  */
 
-export type CommandId = 'help' | 'new' | 'resume' | 'compact' | 'model'
+export type CommandId = 'help' | 'new' | 'resume' | 'compact' | 'model' | 'rewind'
 
 export interface CommandArgSpec {
   /** Argument name shown in help. */
@@ -77,6 +77,20 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
         placeholder: '[modelId]',
         required: false,
         description: '要切换到的模型 id；省略时只查看',
+      },
+    ],
+  },
+  {
+    id: 'rewind',
+    usage: '/rewind <seq>',
+    summary: '回退到已闭合回合',
+    description: '以官方 fork seed 创建新分支。锚点只允许已闭合回合：用户消息会截止到其之前最近的 turn/end；原会话永不删除或截断。',
+    args: [
+      {
+        name: 'seq',
+        placeholder: '<seq>',
+        required: true,
+        description: '用户消息事件 seq（或已闭合回合的 turn/end seq）',
       },
     ],
   },
