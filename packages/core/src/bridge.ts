@@ -28,6 +28,9 @@ export interface QuestionOptionWire {
   description?: string
 }
 
+/** A plan-review intent (the only intent shape in the DSH contract). */
+export type QuestionIntentWire = { kind: 'plan-review'; approve: string }
+
 /** A single question in an ask_user_question request, wire-safe. */
 export interface QuestionWire {
   id: string
@@ -36,8 +39,17 @@ export interface QuestionWire {
   header?: string
   options?: QuestionOptionWire[]
   multiSelect?: boolean
-  /** plan-review intent (the only intent shape in the DSH contract). */
-  intent?: { kind: 'plan-review'; approve: string }
+  intent?: QuestionIntentWire
+}
+
+/** Who currently owns a session lock, wire-safe (null when unknown/corrupt). */
+export interface SessionLockOwnerWire {
+  instanceId: string
+  pid: number
+  hostname: string
+  acquiredAt: number
+  lastRenewAt: number
+  expiresAt: number
 }
 
 /** Host → UI envelopes. */
@@ -76,6 +88,14 @@ export type HostEvent =
       lines: string[]
     }
   | { v: 1; type: 'question/dismiss'; sessionId: string }
+  | {
+      v: 1
+      type: 'session/locked'
+      sessionId: string
+      /** The owning Desktop instance, or undefined when the lock state is
+       * unreadable (the UI should still treat it as occupied). */
+      owner?: SessionLockOwnerWire
+    }
   | { v: 1; type: 'error'; where: string; message: string; detail?: string }
 
 /** UI → Host commands (M0 surface; grows with the TUI command set in M3). */
@@ -89,6 +109,7 @@ export type UiCommand =
       custom?: string
     }
   | { v: 1; type: 'question/abort' }
+  | { v: 1; type: 'lock/retry' }
   | { v: 1; type: 'shutdown' }
 
 /** Bidirectional transport seam. Implemented by the stdio JSON-lines bridge

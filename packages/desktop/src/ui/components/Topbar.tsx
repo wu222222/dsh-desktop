@@ -4,6 +4,7 @@ const STATUS_LABEL: Record<string, string> = {
   booting: 'booting…',
   idle: 'idle',
   working: 'working…',
+  locked: 'locked',
   error: 'error',
 }
 

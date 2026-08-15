@@ -15,8 +15,9 @@ Electron App
 ├─ Main Process        窗口 / IPC 中继 / 生命周期（src/main）
 ├─ Utility Process     Agent Host：in-process boot 整棵 DSH cordis 树，
 │                      无 TTY、无 HTTP 端口（崩溃隔离，OOM 不拖垮 UI）
+│                      + Desktop-only 会话锁（attach/resume 前按 sessionId 加锁）
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
-                       思考折叠、工具卡片、问卷面板、model/token 指标；旧 DOM spike 留作 fallback
+                       思考折叠、工具卡片、问卷面板、锁占用提示、model/token 指标
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer（wire 事件→视图模型）
@@ -33,6 +34,11 @@ boot 链路复刻 dsh-cc-tui `scripts/run.ts`，但锚点全部换成 **npm 安�
 
 **会话互通**：桌面层 SQLite 存储路径与 TUI 完全相同
 （`DSH_CC_SESSION_ROOT ?? ~/.dsh-cc/sessions.sqlite`），两端会话互相可见、可 resume。
+
+**会话锁（Desktop-only）**：锁状态放在本项目的 `$DSH_HOME/session-locks/`，不修改
+SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期续租；崩溃后租约
+过期自动回收。第二个 Desktop 实例打开已占用会话时显示占用者并禁用输入，绝不静默抢锁。
+该锁约束的是「两个 Agent 同时向同一会话追加事件造成的语义交错」，不是 SQLite 事务。
 
 ## 快速上手（Windows 优先）
 
@@ -67,6 +73,8 @@ npm run headless -- --json "hi"  # 协议信封模式（stdout JSON lines）
 npm run desktop
 npm run probe:desktop      # 无窗口：桌面 boot + 发一枪全回环（假 key，401 收尾即 PASS）
 npm run probe:question     # 无窗口：问卷 Host 状态机（ask→answer→summary→dismiss/abort）
+npm run probe:session-lock # 无窗口：会话锁双进程竞争/释放/崩溃回收/并行
+npm run probe:lock-ui      # 无窗口：session/locked 渲染层提示 + 输入禁用
 npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
 npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
 
@@ -102,9 +110,9 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 
 ## 已知限制（M0→M2）
 
+- 会话锁只覆盖 **Desktop 实例之间**；TUI/Web 等其他客户端不在保护范围。
 - 斜杠命令/rewind/会话历史侧栏：M2–M3。
 - 状态栏指标已上（model/token/context），上下文分段进度条、TPS 仪表：M3。
-- 双端同时打开同一会话无锁：M2 加会话锁，当前请单端使用。
 - Electron 壳暂无托盘/自动更新/签名：M5。
 
 ## License

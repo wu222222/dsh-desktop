@@ -23,4 +23,7 @@ contextBridge.exposeInMainWorld('dshcc', {
   abortQuestion() {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'question/abort' })
   },
+  retryLock() {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'lock/retry' })
+  },
 })

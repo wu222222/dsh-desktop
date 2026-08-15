@@ -1,7 +1,7 @@
 import { createTranscriptState, applyTranscriptEvent, appendNoticeRow } from '@dsh-cc/core'
-import type { TranscriptState, QuestionWire } from '@dsh-cc/core'
+import type { TranscriptState, QuestionWire, SessionLockOwnerWire } from '@dsh-cc/core'
 
-export type ConnStatus = 'booting' | 'idle' | 'working' | 'error'
+export type ConnStatus = 'booting' | 'idle' | 'working' | 'locked' | 'error'
 
 /** The question the renderer should display now, or null when idle. */
 export interface ActiveQuestion {
@@ -10,6 +10,12 @@ export interface ActiveQuestion {
   position: number
   total: number
   answered: number
+}
+
+/** A session owned by another live Desktop instance. */
+export interface LockedSession {
+  sessionId: string
+  owner?: SessionLockOwnerWire
 }
 
 /**
@@ -32,6 +38,7 @@ class TranscriptStore {
   host = { pid: 0, nodeVersion: '', electron: false, sessionsRoot: '', dshHome: '' }
   fatalError = ''
   activeQuestion: ActiveQuestion | null = null
+  locked: LockedSession | null = null
 
   private listeners = new Set<() => void>()
   private pending = false
@@ -71,6 +78,14 @@ class TranscriptStore {
         this.sessionId = envelope.sessionId ?? ''
         this.resumed = Boolean(envelope.resumed)
         this.cwd = envelope.cwd ?? ''
+        this.locked = null
+        break
+      case 'session/locked':
+        this.locked = {
+          sessionId: envelope.sessionId ?? '',
+          ...(envelope.owner !== undefined ? { owner: envelope.owner } : {}),
+        }
+        this.status = 'locked'
         break
       case 'session/event':
         if (envelope.event) applyTranscriptEvent(this.state, envelope.event)
@@ -126,6 +141,12 @@ class TranscriptStore {
 
   abortQuestion = (): void => {
     window.dshcc.abortQuestion()
+  }
+
+  retryLock = (): void => {
+    this.locked = null
+    this.status = 'booting'
+    window.dshcc.retryLock()
   }
 }
 

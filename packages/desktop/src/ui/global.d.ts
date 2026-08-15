@@ -14,6 +14,8 @@ declare global {
       answerQuestion(selected: string[], custom?: string): void
       /** Interrupt the currently displayed question (ASK_ABORTED). */
       abortQuestion(): void
+      /** Retry acquiring the session lock after a `session/locked` event. */
+      retryLock(): void
     }
   }
 }

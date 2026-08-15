@@ -51,6 +51,7 @@ html, body, #root {
 .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); white-space: nowrap; }
 .pill-idle, .pill-booting { color: var(--mist); border-color: var(--mist-dim); }
 .pill-working { color: var(--warn); border-color: #6a5a33; }
+.pill-locked { color: var(--warn); border-color: #6a5a33; }
 .pill-error { color: var(--error); border-color: #6a3333; }
 
 /* ── transcript ── */
@@ -153,3 +154,16 @@ html, body, #root {
 .question-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
 .question-hint { color: var(--text-subtle); font-size: 12px; }
 .question-buttons { display: flex; gap: 8px; }
+
+/* ── session lock notice ── */
+.lock-panel {
+  margin: 0 auto 4px; width: calc(100% - 40px); max-width: 900px;
+  border: 1px solid #6a5a33; border-radius: 12px;
+  background: var(--bg-panel); padding: 14px 16px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+}
+.lock-title { color: var(--warn); font-weight: 600; margin-bottom: 8px; }
+.lock-body { color: var(--text); font-size: 13px; line-height: 1.6; }
+.lock-body ul { margin: 8px 0; padding-left: 1.4em; color: var(--text-subtle); }
+.lock-body li { margin: 2px 0; }
+.lock-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
