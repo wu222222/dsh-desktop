@@ -14,6 +14,7 @@
   "scripts": {
     "build": "tsc -b packages/core packages/host",
     "ui:build": "vite build --config packages/desktop/vite.config.ts",
+    "ui:typecheck": "tsc -p packages/desktop/tsconfig.ui.json",
     "headless": "npm run build && node --expose-internals --import tsx/esm packages/host/src/headless.ts",
     "headless:built": "node --expose-internals packages/host/lib/headless.js",
     "desktop": "npm run build && npm run ui:build && electron packages/desktop",
