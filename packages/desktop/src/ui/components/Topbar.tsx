@@ -44,6 +44,9 @@ export function Topbar() {
         ) : null}
       </div>
       <div className="status">
+        <button type="button" className="btn btn-ghost sidebar-toggle" onClick={() => store.toggleSidebar()} title="会话历史">
+          会话
+        </button>
         <span className={`pill pill-${store.status}`}>{STATUS_LABEL[store.status] ?? store.status}</span>
         <span className="session-label" title={store.sessionId}>{title}</span>
       </div>

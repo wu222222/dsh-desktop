@@ -17,7 +17,8 @@ Electron App
 │                      无 TTY、无 HTTP 端口（崩溃隔离，OOM 不拖垮 UI）
 │                      + Desktop-only 会话锁（attach/resume 前按 sessionId 加锁）
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
-                       思考折叠、工具卡片、问卷面板、锁占用提示、斜杠命令菜单、model/token 指标
+                       思考折叠、工具卡片、问卷面板、锁占用提示、会话历史侧栏、
+                       斜杠命令菜单、model/token 指标
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer + 命令注册表（唯一真源）
@@ -50,6 +51,10 @@ SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期�
 | `/resume <sessionId>` | 先锁定目标会话再切换；失败保持当前会话 |
 | `/compact` | 仅调用官方 `ctx.compaction.compactNow()`；无后端时明确报错 |
 | `/model [modelId]` | 无参数列出模型；带参数走官方 `installModelSelection()`，下一请求生效，不改历史 |
+
+**会话历史侧栏**：顶栏「会话」打开。数据只走官方 `ctx.sessionQuery.listSessions()`
++ `readTitleSnapshots()`；支持分页、id/目录/标题搜索、时间与 live/persisted 状态展示。
+点击任意一行复用现有 `/resume <sessionId>` 原子切换流程（先锁目标、成功再释放旧锁）。
 
 ## 快速上手（Windows 优先）
 
@@ -89,6 +94,8 @@ npm run probe:lock-ui      # 无窗口：session/locked 渲染层提示 + 输入
 npm run probe:command-registry # 无窗口：命令注册表解析/帮助/菜单匹配
 npm run probe:command-host     # 无窗口：/new /resume /model /help 真 Host 执行
 npm run probe:command-ui       # 无窗口：斜杠菜单渲染 + 命令不进模型
+npm run probe:session-sidebar-host # 无窗口：会话列表分页/搜索 + 锁冲突下切换保持当前
+npm run probe:session-sidebar-ui   # 无窗口：侧栏渲染 + 行点击复用 /resume
 npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
 npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
 
@@ -125,7 +132,7 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 ## 已知限制（M0→M2）
 
 - 会话锁只覆盖 **Desktop 实例之间**；TUI/Web 等其他客户端不在保护范围。
-- rewind 时间回溯、会话历史侧栏：M2–M3。
+- rewind 时间回溯：M2–M3（规划中，原会话永不删除/截断）。
 - 状态栏指标已上（model/token/context），上下文分段进度条、TPS 仪表：M3。
 - Electron 壳暂无托盘/自动更新/签名：M5。
 

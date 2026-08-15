@@ -13,13 +13,14 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
+import type {} from '@deepseek-ai/dsh-session-query'
 import { helpText, parseSlashCommand, toWireEvent } from '@dsh-cc/core'
 import { getBridge } from './bridge-slot.js'
 import { QuestionBridge } from './questions.js'
 import { SessionLockManager, type SessionLockHandle, type SessionLockOwner } from './session-lock.js'
 
 export const name = 'cc-desktop-host'
-export const inject = ['agents', 'llm']
+export const inject = ['agents', 'llm', 'sessionQuery']
 
 /** DSH compaction service seam (service-definition surface only). */
 interface CompactionService {
@@ -539,6 +540,91 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  // ── session-history sidebar (official ctx.sessionQuery only) ──
+  const listSessionsPage = async (
+    requestId: string,
+    offset: number,
+    limit: number,
+    query: string,
+  ): Promise<void> => {
+    try {
+      const all = await ctx.sessionQuery.listSessions()
+      const needle = query.trim().toLowerCase()
+      let candidates = all
+      if (needle !== '') {
+        // Metadata-first filter; titles are folded for a bounded candidate set
+        // so a large corpus never loads every session log at once.
+        const metadataMatches = all.filter((record) => {
+          const id = String(record.header.id)
+          const cwd = record.header.cwd
+          return id.toLowerCase().includes(needle) || (cwd !== undefined && cwd.toLowerCase().includes(needle))
+        })
+        candidates = metadataMatches
+        if (metadataMatches.length > 0 && metadataMatches.length <= 200) {
+          const titleResults = await ctx.sessionQuery.readTitleSnapshots(
+            metadataMatches.map((record) => record.header.id),
+          )
+          const titleBySession = new Map<string, string>()
+          for (const result of titleResults) {
+            if (result.status === 'fulfilled' && result.value.title?.title !== undefined) {
+              titleBySession.set(String(result.sessionId), result.value.title.title)
+            }
+          }
+          const metadataIds = new Set(metadataMatches.map((record) => String(record.header.id)))
+          candidates = metadataMatches.filter((record) => {
+            const id = String(record.header.id)
+            return metadataIds.has(id) ||
+              (titleBySession.get(id) ?? '').toLowerCase().includes(needle)
+          })
+        }
+      }
+
+      const total = candidates.length
+      const safeOffset = Math.max(0, Math.min(offset, total))
+      const safeLimit = Math.max(1, Math.min(limit, 50))
+      const page = candidates.slice(safeOffset, safeOffset + safeLimit)
+      const titleResults = page.length === 0
+        ? []
+        : await ctx.sessionQuery.readTitleSnapshots(page.map((record) => record.header.id))
+      const titleBySession = new Map<string, string>()
+      for (const result of titleResults) {
+        if (result.status === 'fulfilled' && result.value.title?.title !== undefined) {
+          titleBySession.set(String(result.sessionId), result.value.title.title)
+        }
+      }
+
+      const items = page.map((record) => ({
+        sessionId: String(record.header.id),
+        createdAt: record.header.createdAt,
+        ...(record.header.cwd !== undefined ? { cwd: record.header.cwd } : {}),
+        ...(record.header.parentSession !== undefined
+          ? { parentSession: String(record.header.parentSession) }
+          : {}),
+        ...(titleBySession.has(String(record.header.id))
+          ? { title: titleBySession.get(String(record.header.id)) }
+          : {}),
+        live: record.live,
+        persisted: record.persisted,
+      }))
+      bridge.emit({
+        v: 1,
+        type: 'sessions/listed',
+        requestId,
+        items,
+        total,
+        offset: safeOffset,
+        limit: safeLimit,
+      })
+    } catch (error) {
+      bridge.emit({
+        v: 1,
+        type: 'sessions/list-error',
+        requestId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
   bridge.onCommand((command) => {
     switch (command.type) {
       case 'send': {
@@ -568,6 +654,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         break
       case 'command/run':
         void runCommand(command.requestId, command.text)
+        break
+      case 'sessions/list':
+        void listSessionsPage(command.requestId, command.offset, command.limit, command.query)
         break
       case 'shutdown':
         void ctx.root.fiber.dispose()

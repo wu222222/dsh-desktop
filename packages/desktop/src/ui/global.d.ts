@@ -18,6 +18,8 @@ declare global {
       retryLock(): void
       /** Run a slash command on the Agent Host (never sent as a user message). */
       runCommand(text: string, requestId: string): void
+      /** Query the official session-history service with pagination/search. */
+      listSessions(requestId: string, offset: number, limit: number, query: string): void
     }
   }
 }

@@ -52,6 +52,17 @@ export interface SessionLockOwnerWire {
   expiresAt: number
 }
 
+/** One session-history sidebar row, wire-safe. */
+export interface SessionListItemWire {
+  sessionId: string
+  createdAt: number
+  cwd?: string
+  parentSession?: string
+  title?: string
+  live: boolean
+  persisted: boolean
+}
+
 /** Host → UI envelopes. */
 export type HostEvent =
   | {
@@ -106,6 +117,21 @@ export type HostEvent =
       detail?: string
     }
   | { v: 1; type: 'model/changed'; sessionId: string; provider: string; model: string }
+  | {
+      v: 1
+      type: 'sessions/listed'
+      requestId: string
+      items: SessionListItemWire[]
+      total: number
+      offset: number
+      limit: number
+    }
+  | {
+      v: 1
+      type: 'sessions/list-error'
+      requestId: string
+      message: string
+    }
   | { v: 1; type: 'error'; where: string; message: string; detail?: string }
 
 /** UI → Host commands (M0 surface; grows with the TUI command set in M3). */
@@ -121,6 +147,14 @@ export type UiCommand =
   | { v: 1; type: 'question/abort' }
   | { v: 1; type: 'lock/retry' }
   | { v: 1; type: 'command/run'; requestId: string; text: string }
+  | {
+      v: 1
+      type: 'sessions/list'
+      requestId: string
+      offset: number
+      limit: number
+      query: string
+    }
   | { v: 1; type: 'shutdown' }
 
 /** Bidirectional transport seam. Implemented by the stdio JSON-lines bridge

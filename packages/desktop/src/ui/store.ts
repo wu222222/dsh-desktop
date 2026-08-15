@@ -1,5 +1,5 @@
 import { createTranscriptState, applyTranscriptEvent, appendNoticeRow } from '@dsh-cc/core'
-import type { TranscriptState, QuestionWire, SessionLockOwnerWire } from '@dsh-cc/core'
+import type { TranscriptState, QuestionWire, SessionLockOwnerWire, SessionListItemWire } from '@dsh-cc/core'
 
 export type ConnStatus = 'booting' | 'idle' | 'working' | 'locked' | 'error'
 
@@ -40,6 +40,14 @@ class TranscriptStore {
   activeQuestion: ActiveQuestion | null = null
   locked: LockedSession | null = null
   helpOpen = false
+  sidebarOpen = false
+  sessions: SessionListItemWire[] = []
+  sessionsTotal = 0
+  sessionsOffset = 0
+  sessionsLimit = 20
+  sessionsQuery = ''
+  sessionsLoading = false
+  sessionsError = ''
 
   private listeners = new Set<() => void>()
   private pending = false
@@ -129,6 +137,18 @@ class TranscriptStore {
         if (typeof envelope.provider === 'string') this.state.metrics.provider = envelope.provider
         if (typeof envelope.model === 'string') this.state.metrics.model = envelope.model
         break
+      case 'sessions/listed':
+        this.sessions = Array.isArray(envelope.items) ? envelope.items : []
+        this.sessionsTotal = envelope.total ?? 0
+        this.sessionsOffset = envelope.offset ?? 0
+        this.sessionsLimit = envelope.limit ?? 20
+        this.sessionsLoading = false
+        this.sessionsError = ''
+        break
+      case 'sessions/list-error':
+        this.sessionsLoading = false
+        this.sessionsError = envelope.message ?? 'session history query failed'
+        break
       case 'error':
         this.fatalError = `[${envelope.where}] ${envelope.message}`
         this.status = 'error'
@@ -183,6 +203,33 @@ class TranscriptStore {
     this.helpOpen = false
     this.version++
     this.notify()
+  }
+
+  toggleSidebar = (): void => {
+    this.sidebarOpen = !this.sidebarOpen
+    if (this.sidebarOpen) this.requestSessions(0, this.sessionsQuery)
+    this.version++
+    this.notify()
+  }
+
+  requestSessions = (offset: number, query: string): void => {
+    this.sessionsLoading = true
+    this.sessionsError = ''
+    this.sessionsQuery = query
+    this.version++
+    this.notify()
+    window.dshcc.listSessions(crypto.randomUUID(), offset, this.sessionsLimit, query)
+  }
+
+  /** Clicking a sidebar row reuses the atomic /resume command + lock flow. */
+  openSession = (sessionId: string): void => {
+    if (sessionId === this.sessionId) {
+      this.sidebarOpen = false
+      this.version++
+      this.notify()
+      return
+    }
+    this.runCommand(`/resume ${sessionId}`)
   }
 }
 

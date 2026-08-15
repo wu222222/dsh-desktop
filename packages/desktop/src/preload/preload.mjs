@@ -29,4 +29,7 @@ contextBridge.exposeInMainWorld('dshcc', {
   runCommand(text, requestId) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'command/run', requestId, text })
   },
+  listSessions(requestId, offset, limit, query) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'sessions/list', requestId, offset, limit, query })
+  },
 })
