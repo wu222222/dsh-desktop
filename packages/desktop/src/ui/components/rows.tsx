@@ -11,6 +11,24 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
+function CopyButton({ text, icon = false }: { text: string; icon?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      type="button"
+      className="copy-btn"
+      title={copied ? '已复制' : '复制'}
+      onClick={() => {
+        void copyText(text)
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 1200)
+      }}
+    >
+      {copied ? (icon ? '✓' : '已复制') : (icon ? '⧉' : '复制')}
+    </button>
+  )
+}
+
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`
   const seconds = ms / 1000
@@ -45,7 +63,7 @@ export function RowView({ row }: { row: TranscriptRow }) {
             {row.text ? <span className="user-text">{row.text}</span> : null}
           </div>
           <div className="message-actions">
-            {row.text ? <button type="button" className="copy-btn" title="复制消息" onClick={() => void copyText(row.text)}>⧉</button> : null}
+            {row.text ? <CopyButton text={row.text} icon /> : null}
             {typeof row.seq === 'number' && store.preview === null ? (
               <button
                 type="button"
@@ -87,7 +105,7 @@ function AssistantRow({ row }: { row: TranscriptRow }) {
       {row.streaming ? <span className="caret" /> : null}
       {row.deliverables?.length ? <ProducedFiles paths={row.deliverables} /> : null}
       <div className="message-actions">
-        {row.text ? <button type="button" className="copy-btn" title="复制回复" onClick={() => void copyText(row.text)}>⧉</button> : null}
+        {row.text ? <CopyButton text={row.text} icon /> : null}
         {!row.streaming && row.turn?.endSeq !== undefined && store.preview === null ? (
           <button
             type="button"
@@ -260,7 +278,7 @@ function ToolTerminal({ output, exitCode, signal }: { output: string; exitCode?:
     <div className="tool-result terminal-output">
       <div className="tool-block-head">
         <span>终端</span>
-        <button type="button" onClick={() => void copyText(output)}>复制</button>
+        <CopyButton text={output} />
       </div>
       <pre>{parseAnsi(output)}</pre>
       {typeof exitCode === 'number' ? (
@@ -278,7 +296,7 @@ function ToolRead({ output, title }: { output: string; title?: string }) {
       <div className="tool-block-head">
         <span>{title ?? '文件'}</span>
         <span>{lines.length} 行</span>
-        <button type="button" onClick={() => void copyText(output)}>复制</button>
+        <CopyButton text={output} />
       </div>
       <div className="read-lines">
         {lines.map((line, index) => (
@@ -304,7 +322,7 @@ function ToolDiffs({ diffs }: { diffs: ToolDiffWire[] }) {
     <section key={diff.path}>
       <header>
         <span>{diff.path}</span>
-        <button type="button" onClick={() => void copyText(copyDiffText(diff))}>复制</button>
+        <CopyButton text={copyDiffText(diff)} />
       </header>
       {diff.oldText !== null && diff.oldText !== '' ? <pre className="diff-old">{clipDiff(diff.oldText)}</pre> : null}
       <pre className="diff-new">{clipDiff(diff.newText)}</pre>

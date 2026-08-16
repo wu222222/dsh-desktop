@@ -171,6 +171,10 @@ app.whenReady().then(() => {
     check('trajectory event opens inspector', trajectoryInspector)
     const copyActions = await win.webContents.executeJavaScript(`document.querySelectorAll('.copy-btn').length`)
     check('assistant messages expose copy action', copyActions >= 1)
+    await win.webContents.executeJavaScript(`document.querySelector('.copy-btn')?.click()`)
+    await sleep(80)
+    const copyFeedback = await win.webContents.executeJavaScript(`document.querySelector('.copy-btn')?.textContent ?? ''`)
+    check('copy button gives visual feedback', copyFeedback === '✓' || copyFeedback === '已复制')
 
     await win.webContents.executeJavaScript(`document.querySelector('.message-feedback-actions button').click()`)
     await sleep(80)
