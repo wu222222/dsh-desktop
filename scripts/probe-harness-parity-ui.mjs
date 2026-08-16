@@ -115,13 +115,20 @@ app.whenReady().then(() => {
     check('plugin panel explains local-code authority and restart semantics', plugins.warning.includes('本地代码') && plugins.warning.includes('重启'))
     await win.webContents.executeJavaScript(`document.querySelector('[aria-label="插件管理"] header button').click()`)
 
-    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.topbar .workspace-btn')].find((el) => el.textContent.includes('轨迹')).click()`)
+    const viewTabs = await win.webContents.executeJavaScript(`(() => ({
+      labels: [...document.querySelectorAll('[aria-label="会话视图"] [role="tab"]')].map((el) => el.textContent),
+      selected: document.querySelector('[aria-label="会话视图"] [aria-selected="true"]')?.dataset.view,
+      trajectoryIsUtility: [...document.querySelectorAll('.topbar .workspace-btn')].some((el) => el.textContent.includes('轨迹')),
+    }))()`)
+    check('conversation views use the official Web-style tab rail', viewTabs.labels.join('/') === '对话/轨迹' && viewTabs.selected === 'chat' && !viewTabs.trajectoryIsUtility)
+    await win.webContents.executeJavaScript(`document.querySelector('[aria-label="会话视图"] [data-view="trajectory"]').click()`)
     await sleep(80)
     const trajectory = await win.webContents.executeJavaScript(`(() => ({
       open: !!document.querySelector('[aria-label="会话轨迹"]'),
       text: document.querySelector('[aria-label="会话轨迹"]')?.textContent ?? '',
+      selected: document.querySelector('[aria-label="会话视图"] [aria-selected="true"]')?.dataset.view,
     }))()`)
-    check('raw event trajectory is available without browser-only APIs', trajectory.open && trajectory.text.includes('session/title'))
+    check('raw event trajectory is available without browser-only APIs', trajectory.open && trajectory.text.includes('session/title') && trajectory.selected === 'trajectory')
 
     await win.webContents.executeJavaScript(`document.querySelector('.message-feedback-actions button').click()`)
     await sleep(80)

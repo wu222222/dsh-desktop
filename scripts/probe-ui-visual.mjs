@@ -77,6 +77,7 @@ app.whenReady().then(() => {
       deliverables: document.querySelectorAll('.produced-files button').length,
       activity: document.querySelectorAll('.harness-activity > button').length,
       workspace: !!document.querySelector('.workspace-btn'),
+      viewTabs: [...document.querySelectorAll('[aria-label="会话视图"] [role="tab"]')].map((el) => el.textContent).join('/'),
     }))()`)
     console.log('[visual] harness parity:', JSON.stringify(parityReport))
     win.showInactive()
@@ -114,7 +115,7 @@ app.whenReady().then(() => {
     console.log(output)
     console.log(pickerOutput)
     console.log(providersOutput)
-    const ok = parityReport.goal && parityReport.todo && parityReport.deliverables === 1 && parityReport.activity === 2 && parityReport.workspace &&
+    const ok = parityReport.goal && parityReport.todo && parityReport.deliverables === 1 && parityReport.activity === 2 && parityReport.workspace && parityReport.viewTabs === '对话/轨迹' &&
       report.popover && report.models === 4 && report.groups === 2 && report.oldCards === 0 && report.topbarPicker === 0 && !report.dormantVisible &&
       managerReport.title === '服务商' && managerReport.rows === 2 && managerReport.addActions === 1 && managerReport.forms === 0 && !managerReport.dormantVisible
     app.exit(ok ? 0 : 1)

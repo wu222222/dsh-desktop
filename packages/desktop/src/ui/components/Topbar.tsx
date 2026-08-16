@@ -15,29 +15,48 @@ export function Topbar() {
 
   return (
     <header className="topbar">
-      <div className="conversation-heading">
-        {!store.sidebarOpen ? <button type="button" className="icon-btn nav-open" onClick={store.toggleSidebar} aria-label="打开会话侧栏">☰</button> : null}
-        <div>
-          <div className="title-line">
-            <h1>{title}</h1>
-            {store.preview ? <span className="readonly-chip">DSH Web · 只读</span> : null}
+      <div className="topbar-main">
+        <div className="conversation-heading">
+          {!store.sidebarOpen ? <button type="button" className="icon-btn nav-open" onClick={store.toggleSidebar} aria-label="打开会话侧栏">☰</button> : null}
+          <div>
+            <div className="title-line">
+              <h1>{title}</h1>
+              {store.preview ? <span className="readonly-chip">DSH Web · 只读</span> : null}
+            </div>
+            <span className="cwd" title={cwd}>{cwd || '等待工作目录'}</span>
           </div>
-          <span className="cwd" title={cwd}>{cwd || '等待工作目录'}</span>
+        </div>
+        <div className="topbar-actions">
+          <div className="metrics"><ContextBar /><TpsBadge /></div>
+          <HarnessActivity />
+          <button type="button" className="workspace-btn" title="查看与管理 Harness 插件" onClick={store.togglePlugins}>⬡ <span>插件</span></button>
+          {!store.preview ? <button type="button" className="workspace-btn" title="选择目录并创建新会话" onClick={() => void store.chooseWorkspace()}>⌂ <span>工作区</span></button> : null}
+          {viewedId ? <button type="button" className="export-btn" title={exportMessage || '导出当前所选会话的事件快照'} onClick={async () => {
+            const result = await window.dshcc.exportSession(viewedId)
+            setExportMessage(result.message)
+            window.setTimeout(() => setExportMessage(''), 3000)
+          }}>⇩ <span>{exportMessage || '导出'}</span></button> : null}
+          <span className={`status-pill status-${store.status}`}><i />{STATUS_LABEL[store.status] ?? store.status}</span>
         </div>
       </div>
-      <div className="topbar-actions">
-        <div className="metrics"><ContextBar /><TpsBadge /></div>
-        <HarnessActivity />
-        <button type="button" className="workspace-btn" title="查看当前会话的原始事件轨迹" onClick={store.toggleTrajectory}>⌘ <span>轨迹</span></button>
-        <button type="button" className="workspace-btn" title="查看与管理 Harness 插件" onClick={store.togglePlugins}>⬡ <span>插件</span></button>
-        {!store.preview ? <button type="button" className="workspace-btn" title="选择目录并创建新会话" onClick={() => void store.chooseWorkspace()}>⌂ <span>工作区</span></button> : null}
-        {viewedId ? <button type="button" className="export-btn" title={exportMessage || '导出当前所选会话的事件快照'} onClick={async () => {
-          const result = await window.dshcc.exportSession(viewedId)
-          setExportMessage(result.message)
-          window.setTimeout(() => setExportMessage(''), 3000)
-        }}>⇩ <span>{exportMessage || '导出'}</span></button> : null}
-        <span className={`status-pill status-${store.status}`}><i />{STATUS_LABEL[store.status] ?? store.status}</span>
-      </div>
+      <nav className="conversation-tabs" role="tablist" aria-label="会话视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!store.trajectoryOpen}
+          className={!store.trajectoryOpen ? 'active' : undefined}
+          data-view="chat"
+          onClick={() => { if (store.trajectoryOpen) store.toggleTrajectory() }}
+        >对话</button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={store.trajectoryOpen}
+          className={store.trajectoryOpen ? 'active' : undefined}
+          data-view="trajectory"
+          onClick={() => { if (!store.trajectoryOpen) store.toggleTrajectory() }}
+        >轨迹</button>
+      </nav>
     </header>
   )
 }
