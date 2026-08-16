@@ -151,6 +151,12 @@ app.whenReady().then(() => {
     })()`)
     await sleep(40)
 
+    const kbdCount = await win.webContents.executeJavaScript(`document.querySelectorAll('kbd').length`)
+    check('keyboard hint elements are rendered', kbdCount >= 1)
+    await win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true }))`)
+    await sleep(40)
+    check('Ctrl+N shortcut sends /new command', uiCommands.some((item) => item.type === 'command/run' && item.text === '/new'))
+
     const viewTabs = await win.webContents.executeJavaScript(`(() => ({
       labels: [...document.querySelectorAll('[aria-label="会话视图"] [role="tab"]')].map((el) => el.textContent),
       selected: document.querySelector('[aria-label="会话视图"] [aria-selected="true"]')?.dataset.view,

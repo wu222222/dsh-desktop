@@ -412,6 +412,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .quick-actions button { height: 37px; padding: 0 13px; border: 1px solid #263545; border-radius: 10px; color: #91a0b2; background: rgba(17,25,35,.75); cursor: pointer; }
 .quick-actions button:hover { color: #dfeaf4; border-color: #3a5772; background: #17222e; }
 .quick-actions span { margin-right: 5px; color: var(--mist); }
+.shortcut-hints { margin-top: 18px; display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; color: #5c6b7d; font-size: 10px; }
+.shortcut-hints span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
 .preview-banner { width: 100%; max-width: 900px; margin: 0 auto 18px; display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 9px 12px; border: 1px solid #38436a; border-radius: 10px; color: #9ca9cf; background: rgba(43,49,82,.35); font-size: 11.5px; }
 .preview-banner strong { color: #c4d0ff; }
 .preview-banner button { border: 0; color: #9bc9f4; background: transparent; cursor: pointer; white-space: nowrap; }

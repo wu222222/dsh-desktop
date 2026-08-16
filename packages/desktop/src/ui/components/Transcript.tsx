@@ -34,6 +34,12 @@ export function Transcript() {
               <button type="button" onClick={store.toggleProviders}><span>◇</span>选择模型</button>
             </div>
           ) : null}
+          <div className="shortcut-hints">
+            <span><kbd>Ctrl</kbd>+<kbd>N</kbd> 新会话</span>
+            <span><kbd>Ctrl</kbd>+<kbd>K</kbd> 聚焦输入</span>
+            <span><kbd>Ctrl</kbd>+<kbd>,</kbd> 模型设置</span>
+            <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> 轨迹</span>
+          </div>
         </div>
       ) : null}
       <div className="transcript-inner">
