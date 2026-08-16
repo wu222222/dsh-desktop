@@ -30,7 +30,7 @@ export function SettingsPanel() {
             aria-selected={tab === 'models'}
             className={tab === 'models' ? 'active' : ''}
             onClick={() => store.setSettingsTab('models')}
-          >模型设置</button>
+          >设置</button>
           <button
             type="button"
             role="tab"

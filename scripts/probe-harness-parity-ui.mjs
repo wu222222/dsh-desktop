@@ -102,7 +102,9 @@ app.whenReady().then(() => {
     check('Agent picker marks the current composition', presets.selected === 1)
     await win.webContents.executeJavaScript(`document.querySelector('[aria-label="Agent 模式"] header button').click()`)
 
-    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.topbar .workspace-btn')].find((el) => el.textContent.includes('插件')).click()`)
+    await win.webContents.executeJavaScript(`document.querySelector('.composer-model-button').click()`)
+    await sleep(60)
+    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.settings-tabs button')].find((el) => el.textContent.includes('插件设置')).click()`)
     await sleep(80)
     const plugins = await win.webContents.executeJavaScript(`(() => ({
       settingsOpen: !!document.querySelector('[aria-label="设置"]'),

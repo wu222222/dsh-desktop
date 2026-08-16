@@ -76,7 +76,7 @@ app.whenReady().then(() => {
       todo: !!document.querySelector('.todo-card'),
       deliverables: document.querySelectorAll('.produced-files button').length,
       activity: document.querySelectorAll('.harness-activity > button').length,
-      workspace: !!document.querySelector('.workspace-btn'),
+      settingsEntry: !!document.querySelector('.composer-model-button'),
       viewTabs: [...document.querySelectorAll('[aria-label="会话视图"] [role="tab"]')].map((el) => el.textContent).join('/'),
     }))()`)
     console.log('[visual] harness parity:', JSON.stringify(parityReport))
@@ -88,7 +88,7 @@ app.whenReady().then(() => {
     await win.webContents.executeJavaScript(`document.querySelector('.composer-model-button').click()`)
     await new Promise((resolve) => setTimeout(resolve, 300))
     const report = await win.webContents.executeJavaScript(`(() => ({
-      popover: !!document.querySelector('.settings-panel-unified') && document.querySelector('.settings-tabs .active')?.textContent === '模型设置',
+      popover: !!document.querySelector('.settings-panel-unified') && document.querySelector('.settings-tabs .active')?.textContent === '设置',
       models: document.querySelectorAll('.model-option').length,
       groups: document.querySelectorAll('.model-group').length,
       oldCards: document.querySelectorAll('.provider-card').length,
@@ -115,7 +115,7 @@ app.whenReady().then(() => {
     console.log(output)
     console.log(pickerOutput)
     console.log(providersOutput)
-    const ok = parityReport.goal && parityReport.todo && parityReport.deliverables === 1 && parityReport.activity === 2 && parityReport.workspace && parityReport.viewTabs === '对话/轨迹' &&
+    const ok = parityReport.goal && parityReport.todo && parityReport.deliverables === 1 && parityReport.activity === 2 && parityReport.settingsEntry && parityReport.viewTabs === '对话/轨迹' &&
       report.popover && report.models === 4 && report.groups === 2 && report.oldCards === 0 && report.topbarPicker === 0 && !report.dormantVisible &&
       managerReport.title === '服务商' && managerReport.rows === 2 && managerReport.addActions === 1 && managerReport.forms === 0 && !managerReport.dormantVisible
     app.exit(ok ? 0 : 1)

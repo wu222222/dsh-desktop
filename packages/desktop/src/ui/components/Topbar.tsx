@@ -27,7 +27,6 @@ export function Topbar() {
         </div>
         <div className="topbar-actions">
           <HarnessActivity />
-          <button type="button" className="workspace-btn" title="查看与管理 Harness 插件" onClick={store.togglePlugins}>⬡ <span>插件</span></button>
           {viewedId ? <button type="button" className="export-btn" title={exportMessage || '导出当前所选会话的事件快照'} onClick={async () => {
             const result = await window.dshcc.exportSession(viewedId)
             setExportMessage(result.message)
