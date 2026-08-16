@@ -214,6 +214,13 @@ export interface JobWire {
   finishedAt?: number
 }
 
+/** One human-invocable Skill candidate for the `/` input trigger. */
+export interface SkillWire {
+  name: string
+  description: string
+  whenToUse?: string
+}
+
 export type SubagentWire = {
   id: string
   parentId: string
@@ -266,6 +273,8 @@ export type HostEvent =
   | { v: 1; type: 'jobs/listed'; sessionId: string; items: JobWire[] }
   | { v: 1; type: 'subagents/listed'; sessionId: string; items: SubagentWire[] }
   | { v: 1; type: 'subagents/list-error'; sessionId: string; message: string }
+  | { v: 1; type: 'skills/listed'; sessionId: string; items: SkillWire[] }
+  | { v: 1; type: 'skills/list-error'; sessionId: string; message: string }
   | { v: 1; type: 'agent/status'; sessionId: string; status: string }
   | {
       v: 1
@@ -421,6 +430,7 @@ export type UiCommand =
   | { v: 1; type: 'workspace/rename'; requestId: string; workspaceId: string; title: string }
   | { v: 1; type: 'providers/list'; requestId: string }
   | { v: 1; type: 'provider/add'; requestId: string; draft: ProviderDraftWire }
+  | { v: 1; type: 'skills/list'; requestId: string }
   | { v: 1; type: 'model/select'; requestId: string; provider: string; model: string }
   | { v: 1; type: 'agent-presets/list'; requestId: string }
   | { v: 1; type: 'agent-presets/select'; requestId: string; agentPreset: string }

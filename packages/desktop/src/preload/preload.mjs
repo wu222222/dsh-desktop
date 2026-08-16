@@ -47,6 +47,9 @@ contextBridge.exposeInMainWorld('dshcc', {
   listProviders(requestId) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'providers/list', requestId })
   },
+  listSkills(requestId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'skills/list', requestId })
+  },
   addProvider(requestId, draft) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'provider/add', requestId, draft })
   },

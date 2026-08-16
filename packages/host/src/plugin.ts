@@ -19,6 +19,7 @@ import { createUserMessage, MessageId } from '@deepseek-ai/dsh-llm'
 import { AttachmentId, type ImageAttachmentRef, type ImageMediaType, type SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
+import { isUserInvocable } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-commands'
 import type {} from '@deepseek-ai/dsh-permission-presets'
@@ -62,7 +63,7 @@ import {
 export const name = 'cc-desktop-host'
 export const inject = [
   'agents', 'llm', 'sessionQuery', 'settings', 'credentials', 'commands',
-  'attachments', 'tools', 'jobs', 'subagents', 'agentPresets',
+  'attachments', 'tools', 'jobs', 'subagents', 'agentPresets', 'skills',
   'workspaceRegistry', 'sessionTitle', 'messageFeedback',
 ]
 
@@ -290,6 +291,38 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  let skillsRefreshGeneration = 0
+  const emitSkills = async (): Promise<void> => {
+    const sessionId = currentSessionId
+    if (sessionId === undefined) return
+    const generation = ++skillsRefreshGeneration
+    try {
+      const skills = await ctx.skills.list({
+        cwd: currentCwd,
+        signal: AbortSignal.timeout(30_000),
+      })
+      if (generation !== skillsRefreshGeneration || currentSessionId !== sessionId) return
+      bridge.emit({
+        v: 1,
+        type: 'skills/listed',
+        sessionId,
+        items: skills.filter(isUserInvocable).map((skill) => ({
+          name: skill.name,
+          description: skill.description,
+          ...(skill.whenToUse !== undefined ? { whenToUse: skill.whenToUse } : {}),
+        })),
+      })
+    } catch (error) {
+      if (generation !== skillsRefreshGeneration || currentSessionId !== sessionId) return
+      bridge.emit({
+        v: 1,
+        type: 'skills/list-error',
+        sessionId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
   const emitHarnessActivity = (): void => {
     emitJobs()
     void emitSubagents()
@@ -478,6 +511,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }), 'cc-desktop: jobs mirror')
   ctx.on('subagent/start', () => { void emitSubagents() })
   ctx.on('subagent/end', () => { void emitSubagents() })
+  ctx.on('skills/change', () => { void emitSkills() })
   ctx.on('agent-preset/selected', (sessionId) => {
     if (String(sessionId) === currentSessionId) void emitAgentPresets()
   })
@@ -1818,6 +1852,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         break
       case 'provider/add':
         void addProvider(command.requestId, command.draft)
+        break
+      case 'skills/list':
+        void emitSkills()
         break
       case 'model/select':
         void selectModel(command.requestId, command.provider, command.model)

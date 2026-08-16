@@ -1,7 +1,39 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ImageAttachmentWire, ToolDiffWire, TranscriptRow } from '@dsh-cc/core'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { ImageAttachmentWire, ToolDiffWire, TranscriptRow, TranscriptTurnMeta } from '@dsh-cc/core'
 import { renderMarkdown } from '../markdown'
 import { store } from '../store'
+
+async function copyText(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    // Clipboard can be unavailable in restricted renderers; keep the row usable.
+  }
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`
+  const seconds = ms / 1000
+  if (seconds < 60) return `${seconds.toFixed(1)}s`
+  const minutes = Math.floor(seconds / 60)
+  const rest = Math.round(seconds % 60)
+  return minutes < 60 ? `${minutes}m ${rest}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+  return String(n)
+}
+
+function turnMetaLabel(turn: TranscriptTurnMeta): string {
+  const parts: string[] = []
+  if (turn.durationMs !== undefined) parts.push(`用时 ${formatDuration(turn.durationMs)}`)
+  if (turn.outputTokens !== undefined) parts.push(`${formatTokens(turn.outputTokens)} tok`)
+  if (turn.ttftMs !== undefined) parts.push(`首 token ${formatDuration(turn.ttftMs)}`)
+  if (turn.tps !== undefined) parts.push(`${turn.tps.toFixed(1)} tok/s`)
+  return parts.join(' · ')
+}
 
 export function RowView({ row }: { row: TranscriptRow }) {
   switch (row.kind) {
@@ -12,16 +44,19 @@ export function RowView({ row }: { row: TranscriptRow }) {
             {row.images ? <MessageImages images={row.images} align="end" /> : null}
             {row.text ? <span className="user-text">{row.text}</span> : null}
           </div>
-          {typeof row.seq === 'number' && store.preview === null ? (
-            <button
-              type="button"
-              className="rewind-btn"
-              title={`/rewind ${row.seq} — 从该消息之前最近的已闭合回合创建新分支`}
-              onClick={() => store.runCommand(`/rewind ${row.seq}`)}
-            >
-              ↶
-            </button>
-          ) : null}
+          <div className="message-actions">
+            {row.text ? <button type="button" className="copy-btn" title="复制消息" onClick={() => void copyText(row.text)}>⧉</button> : null}
+            {typeof row.seq === 'number' && store.preview === null ? (
+              <button
+                type="button"
+                className="rewind-btn"
+                title={`/rewind ${row.seq} — 从该消息之前最近的已闭合回合创建新分支`}
+                onClick={() => store.runCommand(`/rewind ${row.seq}`)}
+              >
+                ↶
+              </button>
+            ) : null}
+          </div>
         </div>
       )
     case 'assistant':
@@ -51,29 +86,41 @@ function AssistantRow({ row }: { row: TranscriptRow }) {
       <div className="md" dangerouslySetInnerHTML={{ __html: html }} />
       {row.streaming ? <span className="caret" /> : null}
       {row.deliverables?.length ? <ProducedFiles paths={row.deliverables} /> : null}
-      {!row.streaming && row.messageId && store.preview === null ? (
-        <div className="message-feedback-actions" title={feedback?.note}>
+      <div className="message-actions">
+        {row.text ? <button type="button" className="copy-btn" title="复制回复" onClick={() => void copyText(row.text)}>⧉</button> : null}
+        {!row.streaming && row.turn?.endSeq !== undefined && store.preview === null ? (
           <button
             type="button"
-            className={feedback?.rating === 'positive' ? 'selected' : ''}
-            title={feedback?.rating === 'positive' ? '撤销好评' : '这条回复有帮助'}
-            onClick={() => store.rateMessage(row.messageId!, 'positive')}
-          >↑</button>
-          <button
-            type="button"
-            className={feedback?.rating === 'negative' ? 'selected negative' : ''}
-            title={feedback?.rating === 'negative' ? '撤销改进意见' : '记录改进意见（可附备注）'}
-            onClick={() => {
-              if (feedback?.rating === 'negative') {
-                store.rateMessage(row.messageId!, 'negative')
-                return
-              }
-              const note = window.prompt('可选：说明这条回复哪里需要改进', feedback?.note ?? '')
-              if (note !== null) store.rateMessage(row.messageId!, 'negative', note.trim() || undefined)
-            }}
-          >↓</button>
-        </div>
-      ) : null}
+            className="branch-btn"
+            title={`/rewind ${row.turn.endSeq} — 从该已闭合回合末尾创建分支`}
+            onClick={() => store.runCommand(`/rewind ${row.turn!.endSeq!}`)}
+          >⑂ 分支</button>
+        ) : null}
+        {row.turn && !row.streaming ? <span className="turn-meta" title={`回合 #${row.turn.number}`}>{turnMetaLabel(row.turn)}</span> : null}
+        {!row.streaming && row.messageId && store.preview === null ? (
+          <div className="message-feedback-actions" title={feedback?.note}>
+            <button
+              type="button"
+              className={feedback?.rating === 'positive' ? 'selected' : ''}
+              title={feedback?.rating === 'positive' ? '撤销好评' : '这条回复有帮助'}
+              onClick={() => store.rateMessage(row.messageId!, 'positive')}
+            >↑</button>
+            <button
+              type="button"
+              className={feedback?.rating === 'negative' ? 'selected negative' : ''}
+              title={feedback?.rating === 'negative' ? '撤销改进意见' : '记录改进意见（可附备注）'}
+              onClick={() => {
+                if (feedback?.rating === 'negative') {
+                  store.rateMessage(row.messageId!, 'negative')
+                  return
+                }
+                const note = window.prompt('可选：说明这条回复哪里需要改进', feedback?.note ?? '')
+                if (note !== null) store.rateMessage(row.messageId!, 'negative', note.trim() || undefined)
+              }}
+            >↓</button>
+          </div>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -161,18 +208,104 @@ function ToolCard({ row }: { row: TranscriptRow }) {
         </div>
       ) : null}
       {view?.card === 'diff' && view.diffs?.length ? <ToolDiffs diffs={view.diffs} /> : null}
-      {view?.card === 'terminal' && view.output ? <pre className="tool-result terminal-output">{view.output}</pre> : null}
-      {view?.card !== 'terminal' && view?.card !== 'diff' && tool.resultFull ? <pre className="tool-result">{tool.resultFull}</pre> : null}
-      {view?.card === 'terminal' && typeof view.exitCode === 'number' ? <span className={`exit-code ${view.exitCode === 0 ? 'ok' : 'error'}`}>exit {view.exitCode}</span> : null}
+      {view?.card === 'terminal' && view.output ? <ToolTerminal output={view.output} exitCode={view.exitCode} signal={view.signal} /> : null}
+      {view?.card === 'read' && view.output ? <ToolRead output={view.output} title={view.title} /> : null}
+      {view?.card !== 'terminal' && view?.card !== 'diff' && view?.card !== 'read' && tool.resultFull ? <pre className="tool-result">{tool.resultFull}</pre> : null}
       {tool.errorText ? <div className="tool-error">{tool.errorText}</div> : null}
     </details>
   )
 }
 
+const ANSI_RE = /\x1b\[([0-9;]*)m/g
+
+function parseAnsi(text: string): ReactNode[] {
+  const nodes: ReactNode[] = []
+  let last = 0
+  let color: string | undefined
+  let bold = false
+  let key = 0
+  let match: RegExpExecArray | null
+  ANSI_RE.lastIndex = 0
+  while ((match = ANSI_RE.exec(text)) !== null) {
+    if (match.index > last) {
+      nodes.push(
+        <span key={key++} style={{ color, fontWeight: bold ? 700 : undefined }}>{text.slice(last, match.index)}</span>,
+      )
+    }
+    const codes = match[1] === '' ? [0] : match[1].split(';').map(Number)
+    for (const code of codes) {
+      if (code === 0) {
+        color = undefined
+        bold = false
+      } else if (code === 1) {
+        bold = true
+      } else if (code >= 30 && code <= 37) {
+        color = ['#e06c75', '#d19a66', '#98c379', '#61afef', '#c678dd', '#56b6c2', '#abb2bf'][code - 30]
+      } else if (code >= 90 && code <= 97) {
+        color = ['#ff7b72', '#f2cc60', '#7ee787', '#79c0ff', '#d2a8ff', '#39c5cf', '#e6edf3'][code - 90]
+      }
+    }
+    last = ANSI_RE.lastIndex
+  }
+  if (last < text.length) {
+    nodes.push(
+      <span key={key++} style={{ color, fontWeight: bold ? 700 : undefined }}>{text.slice(last)}</span>,
+    )
+  }
+  return nodes
+}
+
+function ToolTerminal({ output, exitCode, signal }: { output: string; exitCode?: number; signal?: string }) {
+  return (
+    <div className="tool-result terminal-output">
+      <div className="tool-block-head">
+        <span>终端</span>
+        <button type="button" onClick={() => void copyText(output)}>复制</button>
+      </div>
+      <pre>{parseAnsi(output)}</pre>
+      {typeof exitCode === 'number' ? (
+        <span className={`exit-code ${exitCode === 0 ? 'ok' : 'error'}`}>exit {exitCode}</span>
+      ) : null}
+      {signal !== undefined ? <span className="exit-code error">signal {signal}</span> : null}
+    </div>
+  )
+}
+
+function ToolRead({ output, title }: { output: string; title?: string }) {
+  const lines = useMemo(() => output.replace(/\n$/, '').split('\n'), [output])
+  return (
+    <div className="tool-result read-output">
+      <div className="tool-block-head">
+        <span>{title ?? '文件'}</span>
+        <span>{lines.length} 行</span>
+        <button type="button" onClick={() => void copyText(output)}>复制</button>
+      </div>
+      <div className="read-lines">
+        {lines.map((line, index) => (
+          <div className="read-line" key={index}>
+            <span className="read-line-no">{index + 1}</span>
+            <code>{line || ' '}</code>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function copyDiffText(diff: ToolDiffWire): string {
+  const parts = [`--- ${diff.path}`]
+  if (diff.oldText !== null && diff.oldText !== '') parts.push(`- ${diff.oldText}`)
+  parts.push(`+ ${diff.newText}`)
+  return parts.join('\n')
+}
+
 function ToolDiffs({ diffs }: { diffs: ToolDiffWire[] }) {
   return <div className="tool-diffs">{diffs.map((diff) => (
     <section key={diff.path}>
-      <header>{diff.path}</header>
+      <header>
+        <span>{diff.path}</span>
+        <button type="button" onClick={() => void copyText(copyDiffText(diff))}>复制</button>
+      </header>
       {diff.oldText !== null && diff.oldText !== '' ? <pre className="diff-old">{clipDiff(diff.oldText)}</pre> : null}
       <pre className="diff-new">{clipDiff(diff.newText)}</pre>
     </section>

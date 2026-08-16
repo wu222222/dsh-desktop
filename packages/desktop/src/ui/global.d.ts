@@ -27,6 +27,8 @@ declare global {
       renameWorkspace(requestId: string, workspaceId: string, title: string): void
       /** List active/configurable model provider routes (never credential values). */
       listProviders(requestId: string): void
+      /** List human-invocable Skill candidates for the current session. */
+      listSkills(requestId: string): void
       /** Add an official llm-pi-ai provider profile; apiKey is write-only. */
       addProvider(requestId: string, draft: import('@dsh-cc/core').ProviderDraftWire): void
       /** Select an active provider/model for the next Agent request. */

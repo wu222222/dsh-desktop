@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { ImageDraftWire, ImageMediaTypeWire } from '@dsh-cc/core'
+import type { ImageDraftWire, ImageMediaTypeWire, SubagentWire } from '@dsh-cc/core'
 import { matchCommands, parseSlashCommand } from '@dsh-cc/core'
 import { store } from '../store'
 import { ContextDock } from './ContextDock'
@@ -9,6 +9,7 @@ interface MenuCommand {
   usage: string
   summary: string
   args: readonly { required: boolean }[]
+  kind: 'command' | 'skill' | 'reference'
 }
 
 interface DraftImage extends ImageDraftWire {
@@ -57,8 +58,16 @@ export function Composer() {
   const locked = store.locked !== null
   const readonly = store.preview !== null
   const slash = text.trimStart().startsWith('/')
-  const localMatches: MenuCommand[] = slash ? [...matchCommands(text)] : []
-  const needle = slash ? commandName(text) : ''
+  const atMatch = /(^|\s)@([^\s]*)$/.exec(text)
+  const at = atMatch !== null
+  const needle = slash ? commandName(text) : at ? (atMatch?.[2] ?? '').toLowerCase() : ''
+  const localMatches: MenuCommand[] = slash ? [...matchCommands(text)].map((command) => ({
+    id: command.id,
+    usage: command.usage,
+    summary: command.summary,
+    args: command.args,
+    kind: 'command',
+  })) : []
   const remoteMatches: MenuCommand[] = slash
     ? store.harnessCommands
       .filter((command) => needle === '' || command.name.startsWith(needle) || command.name.includes(needle))
@@ -67,9 +76,36 @@ export function Composer() {
         usage: `/${command.name}${command.inputHint ? ` ${command.inputHint}` : ''}`,
         summary: command.description,
         args: command.inputHint ? [{ required: false }] : [],
+        kind: 'command',
       }))
     : []
-  const matches = [...localMatches, ...remoteMatches]
+  const skillMatches: MenuCommand[] = slash
+    ? store.skills
+      .filter((skill) => needle === '' || skill.name.startsWith(needle) || skill.name.includes(needle))
+      .map((skill) => ({
+        id: skill.name,
+        usage: `/${skill.name} `,
+        summary: skill.description || '加载 Skill 指令内容',
+        args: [],
+        kind: 'skill',
+      }))
+    : []
+  const referenceMatches: MenuCommand[] = at
+    ? store.subagents
+      .filter((entry): entry is Extract<SubagentWire, { kind: 'child' }> => entry.kind === 'child')
+      .filter((entry) => {
+        const label = entry.label ?? entry.id
+        return needle === '' || label.toLowerCase().includes(needle) || entry.id.toLowerCase().includes(needle)
+      })
+      .map((entry) => ({
+        id: entry.id,
+        usage: `@${entry.label ?? entry.id.slice(0, 8)} `,
+        summary: entry.mode === 'continuable' ? '可继续子 Agent' : '单次子 Agent',
+        args: [],
+        kind: 'reference',
+      }))
+    : []
+  const matches = [...localMatches, ...remoteMatches, ...skillMatches, ...referenceMatches]
   const selectedIndex = Math.min(menuIndex, Math.max(0, matches.length - 1))
   const selected = matches[selectedIndex]
 
@@ -104,9 +140,32 @@ export function Composer() {
     setText('')
   }
 
+  const replaceAtToken = (replacement: string): void => {
+    const match = /(^|\s)@[^\s]*$/.exec(text)
+    if (match === null) {
+      setText(`${text}${text && !text.endsWith(' ') ? ' ' : ''}${replacement}`)
+      return
+    }
+    const prefix = text.slice(0, match.index)
+    const leading = match[1]
+    setText(`${prefix}${leading}${replacement}`)
+  }
+
   const runSelected = (): void => {
     if (selected === undefined) {
+      if (at) {
+        setText(text.replace(/(^|\s)@[^\s]*$/, '$1'))
+        return
+      }
       executeSlash(text)
+      return
+    }
+    if (selected.kind === 'reference') {
+      replaceAtToken(selected.usage)
+      return
+    }
+    if (selected.kind === 'skill') {
+      setText(`/${selected.id} `)
       return
     }
     const requiresArgs = selected.args.some((arg) => arg.required)
@@ -118,7 +177,16 @@ export function Composer() {
     executeSlash(`/${selected.id}${text.includes(' ') ? text.slice(text.indexOf(' ')) : ''}`)
   }
 
-  const clickCommand = (specId: string, hasArgs: boolean): void => {
+  const clickCommand = (specId: string, hasArgs: boolean, kind: MenuCommand['kind']): void => {
+    if (kind === 'reference') {
+      const target = store.subagents.find((entry): entry is Extract<SubagentWire, { kind: 'child' }> => entry.id === specId && entry.kind === 'child')
+      replaceAtToken(`@${target?.label ?? specId.slice(0, 8)} `)
+      return
+    }
+    if (kind === 'skill') {
+      setText(`/${specId} `)
+      return
+    }
     if (specId === 'help') {
       store.openHelp()
       setText('')
@@ -139,7 +207,20 @@ export function Composer() {
         store.rejectLocalCommand('斜杠命令不能携带图片；请先移除附件或改发普通消息')
         return
       }
-      executeSlash(text)
+      const token = commandName(text)
+      const isCommand = [...localMatches, ...remoteMatches].some((command) => command.id === token)
+      const isSkill = skillMatches.some((skill) => skill.id === token)
+      if (isCommand) {
+        executeSlash(text)
+        return
+      }
+      if (isSkill) {
+        const trimmed = text.trim()
+        store.send(trimmed)
+        setText('')
+        return
+      }
+      store.rejectLocalCommand(`未知命令 /${token}。可用：/help /new /resume /compact /model /rewind${store.harnessCommands.map((command) => ` /${command.name}`).join('')}`)
       return
     }
     const trimmed = text.trim()
@@ -167,26 +248,27 @@ export function Composer() {
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      if (slash && matches.length > 0) runSelected()
+      if ((slash || at) && matches.length > 0) runSelected()
       else send()
       return
     }
-    if (event.key === 'Tab' && slash && matches.length > 0) {
+    if (event.key === 'Tab' && (slash || at) && matches.length > 0) {
       event.preventDefault()
-      setText(`/${selected.id} `)
+      runSelected()
       return
     }
-    if (event.key === 'Escape' && slash) {
+    if (event.key === 'Escape' && (slash || at)) {
       event.preventDefault()
-      setText('')
+      if (at) setText(text.replace(/(^|\s)@[^\s]*$/, '$1'))
+      else setText('')
       return
     }
-    if (event.key === 'ArrowDown' && slash && matches.length > 1) {
+    if (event.key === 'ArrowDown' && (slash || at) && matches.length > 1) {
       event.preventDefault()
       setMenuIndex((index) => (index + 1) % matches.length)
       return
     }
-    if (event.key === 'ArrowUp' && slash && matches.length > 1) {
+    if (event.key === 'ArrowUp' && (slash || at) && matches.length > 1) {
       event.preventDefault()
       setMenuIndex((index) => (index - 1 + matches.length) % matches.length)
     }
@@ -236,15 +318,15 @@ export function Composer() {
         }}
         onKeyDown={onKeyDown}
       />
-      {slash && matches.length > 0 && !locked ? (
-        <div className="slash-menu" role="listbox">
+      {(slash || at) && matches.length > 0 && !locked ? (
+        <div className={`slash-menu${at ? ' reference-menu' : ''}`} role="listbox">
           {matches.map((spec, index) => (
             <button
               type="button"
-              key={spec.id}
+              key={`${spec.kind}:${spec.id}`}
               className={`slash-item${index === selectedIndex ? ' selected' : ''}`}
               onMouseEnter={() => setMenuIndex(index)}
-              onClick={() => clickCommand(spec.id, spec.args.some((arg) => arg.required))}
+              onClick={() => clickCommand(spec.id, spec.args.some((arg) => arg.required), spec.kind)}
             >
               <span className="slash-usage">{spec.usage}</span>
               <span className="slash-summary">{spec.summary}</span>

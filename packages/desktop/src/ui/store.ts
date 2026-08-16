@@ -21,6 +21,7 @@ import type {
   SessionEventWire,
   WorkspaceWire,
   SessionLockOwnerWire,
+  SkillWire,
   SubagentWire,
   TranscriptState,
 } from '@dsh-cc/core'
@@ -78,6 +79,8 @@ class TranscriptStore {
   jobs: JobWire[] = []
   subagents: SubagentWire[] = []
   subagentsError = ''
+  skills: SkillWire[] = []
+  skillsError = ''
   rawEvents: SessionEventWire[] = []
   trajectoryOpen = false
   messageFeedback = new Map<string, MessageFeedbackWire>()
@@ -161,11 +164,14 @@ class TranscriptStore {
         this.jobs = []
         this.subagents = []
         this.subagentsError = ''
+        this.skills = []
+        this.skillsError = ''
         this.rawEvents = []
         this.liveEvents = []
         this.messageFeedback = new Map()
         this.messageFeedbackError = ''
         this.status = 'idle'
+        window.setTimeout(() => this.requestSkills(), 0)
         break
       case 'session/previewed': {
         const previewState = createTranscriptState()
@@ -213,6 +219,15 @@ class TranscriptStore {
         break
       case 'subagents/list-error':
         if (envelope.sessionId === this.sessionId) this.subagentsError = envelope.message ?? '子 Agent 目录读取失败'
+        break
+      case 'skills/listed':
+        if (envelope.sessionId === this.sessionId) {
+          this.skills = Array.isArray(envelope.items) ? envelope.items : []
+          this.skillsError = ''
+        }
+        break
+      case 'skills/list-error':
+        if (envelope.sessionId === this.sessionId) this.skillsError = envelope.message ?? 'Skill 候选读取失败'
         break
       case 'agent/status':
         if (envelope.status === 'running') this.status = 'working'
@@ -437,6 +452,12 @@ class TranscriptStore {
     this.providersError = ''
     window.dshcc.listProviders(crypto.randomUUID())
     this.changed()
+  }
+
+  requestSkills = (): void => {
+    if (this.sessionId === '' || this.preview !== null) return
+    this.skillsError = ''
+    window.dshcc.listSkills(crypto.randomUUID())
   }
 
   addProvider = (draft: ProviderDraftWire): void => {

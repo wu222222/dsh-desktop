@@ -115,6 +115,42 @@ app.whenReady().then(() => {
     check('plugin panel explains local-code authority and restart semantics', plugins.warning.includes('本地代码') && plugins.warning.includes('重启'))
     await win.webContents.executeJavaScript(`document.querySelector('[aria-label="插件管理"] header button').click()`)
 
+    send({ type: 'subagents/listed', sessionId: 'session-current', items: [
+      { id: 'child-1', parentId: 'session-current', depth: 1, kind: 'child', activity: 'running', mode: 'continuable', label: 'UI Reviewer', hasChildren: false },
+    ] })
+    send({ type: 'skills/listed', sessionId: 'session-current', items: [
+      { name: 'review', description: 'Review the code' },
+    ] })
+    await sleep(80)
+    await win.webContents.executeJavaScript(`(() => {
+      const ta = document.querySelector('.composer textarea');
+      const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, '@');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`)
+    await sleep(80)
+    const atMenu = await win.webContents.executeJavaScript(`(() => ({
+      open: !!document.querySelector('.slash-menu.reference-menu'),
+      text: document.querySelector('.slash-menu.reference-menu')?.textContent ?? '',
+    }))()`)
+    check('composer @ trigger lists continuable subagents', atMenu.open && atMenu.text.includes('UI Reviewer'))
+    await win.webContents.executeJavaScript(`(() => {
+      const ta = document.querySelector('.composer textarea');
+      const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, '/rev');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`)
+    await sleep(80)
+    const skillMenu = await win.webContents.executeJavaScript(`document.querySelector('.slash-menu')?.textContent ?? ''`)
+    check('composer / trigger lists human-invocable skills', skillMenu.includes('/review'))
+    await win.webContents.executeJavaScript(`(() => {
+      const ta = document.querySelector('.composer textarea');
+      const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      set.call(ta, '');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`)
+    await sleep(40)
+
     const viewTabs = await win.webContents.executeJavaScript(`(() => ({
       labels: [...document.querySelectorAll('[aria-label="会话视图"] [role="tab"]')].map((el) => el.textContent),
       selected: document.querySelector('[aria-label="会话视图"] [aria-selected="true"]')?.dataset.view,
@@ -129,6 +165,12 @@ app.whenReady().then(() => {
       selected: document.querySelector('[aria-label="会话视图"] [aria-selected="true"]')?.dataset.view,
     }))()`)
     check('raw event trajectory is available without browser-only APIs', trajectory.open && trajectory.text.includes('session/title') && trajectory.selected === 'trajectory')
+    await win.webContents.executeJavaScript(`document.querySelector('.trajectory-event')?.click()`)
+    await sleep(80)
+    const trajectoryInspector = await win.webContents.executeJavaScript(`!!document.querySelector('.trajectory-inspector')`)
+    check('trajectory event opens inspector', trajectoryInspector)
+    const copyActions = await win.webContents.executeJavaScript(`document.querySelectorAll('.copy-btn').length`)
+    check('assistant messages expose copy action', copyActions >= 1)
 
     await win.webContents.executeJavaScript(`document.querySelector('.message-feedback-actions button').click()`)
     await sleep(80)

@@ -119,6 +119,21 @@ export type TranscriptRowKind =
   | 'interrupt'
 
 /** One rendered transcript row. */
+/** Turn-level metadata attached to the closing assistant row of a completed turn. */
+export interface TranscriptTurnMeta {
+  number: number
+  startedAt?: number
+  endedAt?: number
+  durationMs?: number
+  outputTokens?: number
+  tps?: number
+  ttftMs?: number
+  /** `turn/end` event seq — the official rewind/fork anchor for this turn. */
+  endSeq?: number
+  /** The user/message seq that opened this turn, when known. */
+  userSeq?: number
+}
+
 export interface TranscriptRow {
   id: number
   kind: TranscriptRowKind
@@ -139,6 +154,8 @@ export interface TranscriptRow {
   seq?: number
   /** Event wall-clock time (ms). */
   time?: number
+  /** Turn-level facts for the closing assistant row of a completed turn. */
+  turn?: TranscriptTurnMeta
 }
 
 /** Model/context/token bookkeeping surfaced in the status area. */
@@ -185,6 +202,12 @@ export interface TranscriptState {
   /** Successful mutation paths in the current turn, first-seen and deduped. */
   _turnProduced: string[]
   _turnLastAssistant?: TranscriptRow
+  _turnNumber: number
+  _turnStartTime?: number
+  _turnFirstTextTime?: number
+  _turnEndSeq?: number
+  _turnUserSeq?: number
+  _lastUserSeq?: number
   /** Durable workflow run id → transcript row. */
   _workflows: Map<string, TranscriptRow>
   /** Deduplicate the usage chunk + settled message pair (same turn/step). */
@@ -224,6 +247,12 @@ export function createTranscriptState(): TranscriptState {
     _toolRows: new Map(),
     _turnProduced: [],
     _turnLastAssistant: undefined,
+    _turnNumber: 0,
+    _turnStartTime: undefined,
+    _turnFirstTextTime: undefined,
+    _turnEndSeq: undefined,
+    _turnUserSeq: undefined,
+    _lastUserSeq: undefined,
     _workflows: new Map(),
     _usageSeen: new Set(),
     _tps: {
@@ -424,7 +453,10 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       if (source !== undefined && source.kind !== undefined && source.kind !== 'user') break
       const text = textOf(data.content)
       const images = imagesOf(data.content)
-      if (text !== '' || images.length > 0) pushRow(state, { kind: 'user', text, ...(images.length > 0 ? { images } : {}), seq, time })
+      if (text !== '' || images.length > 0) {
+        pushRow(state, { kind: 'user', text, ...(images.length > 0 ? { images } : {}), seq, time })
+        if (typeof seq === 'number') state._lastUserSeq = seq
+      }
       break
     }
 
@@ -442,6 +474,7 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
           ensureStreaming(state, seq).text += chunk.text
         }
         noteTextDelta(state, time)
+        if (state._turnFirstTextTime === undefined && time !== undefined) state._turnFirstTextTime = time
         const endTime = (wire as { _tpsEndTime?: unknown })._tpsEndTime
         if (typeof endTime === 'number') noteTextDelta(state, endTime)
       } else if (chunk.type === 'reasoning-delta') {
@@ -462,6 +495,7 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       const message = data.message as { id?: unknown; content?: unknown } | undefined
       const row = ensureStreaming(state, seq)
       row.time = time
+      if (state._turnFirstTextTime === undefined && time !== undefined) state._turnFirstTextTime = time
       if (typeof message?.id === 'string') row.messageId = message.id
       const text = textOf(message?.content)
       if (text !== '') row.text = text
@@ -547,6 +581,11 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       state.metrics.tpsStatus = 'streaming'
       state._turnProduced = []
       state._turnLastAssistant = undefined
+      state._turnNumber += 1
+      state._turnStartTime = time
+      state._turnFirstTextTime = undefined
+      state._turnEndSeq = undefined
+      state._turnUserSeq = state._lastUserSeq
       // Current-context composition is unknown until this request's usage
       // arrives; the window may already be known from request/context.
       state.metrics.context = {
@@ -562,6 +601,7 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       settleStreaming(state)
       closeTextSegment(state)
       state.working = false
+      if (typeof seq === 'number') state._turnEndSeq = seq
       const reason = data.reason as
         | { kind?: unknown; error?: { message?: unknown } }
         | undefined
@@ -583,6 +623,27 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
           pushRow(state, { kind: 'notice', text: `turn error · ${state.error}`, seq })
         } else if (kind === 'aborted' || kind === 'interrupted') {
           pushRow(state, { kind: 'interrupt', text: 'Interrupted', seq })
+        }
+      }
+
+      if (state._turnLastAssistant !== undefined && kind === 'completed') {
+        const tps = state._tps.turnOutputTokens > 0 && state._tps.generationMs > 0
+          ? (state._tps.turnOutputTokens * 1000) / state._tps.generationMs
+          : undefined
+        state._turnLastAssistant.turn = {
+          number: state._turnNumber,
+          ...(state._turnStartTime !== undefined ? { startedAt: state._turnStartTime } : {}),
+          ...(time !== undefined ? { endedAt: time } : {}),
+          ...(state._turnStartTime !== undefined && time !== undefined
+            ? { durationMs: Math.max(0, time - state._turnStartTime) }
+            : {}),
+          ...(state._tps.turnOutputTokens > 0 ? { outputTokens: state._tps.turnOutputTokens } : {}),
+          ...(tps !== undefined ? { tps } : {}),
+          ...(state._turnFirstTextTime !== undefined && state._turnStartTime !== undefined
+            ? { ttftMs: Math.max(0, state._turnFirstTextTime - state._turnStartTime) }
+            : {}),
+          ...(state._turnEndSeq !== undefined ? { endSeq: state._turnEndSeq } : {}),
+          ...(state._turnUserSeq !== undefined ? { userSeq: state._turnUserSeq } : {}),
         }
       }
 
