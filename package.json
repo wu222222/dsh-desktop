@@ -29,6 +29,7 @@
     "probe:command-ui": "npm run ui:build && electron scripts/probe-command-ui.mjs",
     "probe:session-sidebar-host": "npm run build && electron scripts/probe-session-sidebar-host.mjs",
     "probe:session-sidebar-ui": "npm run ui:build && electron scripts/probe-session-sidebar-ui.mjs",
+    "probe:web-provider-host": "npm run build && electron scripts/probe-web-provider-host.mjs",
     "probe:rewind-boundary": "node scripts/probe-rewind-boundary.mjs",
     "probe:rewind-host": "npm run build && electron scripts/probe-rewind-host.mjs",
     "probe:rewind-ui": "npm run ui:build && electron scripts/probe-rewind-ui.mjs",
@@ -41,6 +42,7 @@
     "probe:main-smoke": "npm run ui:build && electron scripts/probe-main-smoke.mjs",
     "probe:ui": "npm run ui:build && electron scripts/probe-desktop-ui.mjs",
     "probe:ui-render": "npm run ui:build && electron scripts/probe-ui-render.mjs",
+    "probe:ui-visual": "npm run ui:build && electron scripts/probe-ui-visual.mjs",
     "probe:e2e": "npm run build && npm run ui:build && electron scripts/probe-desktop-e2e.mjs"
   },
   "devDependencies": {

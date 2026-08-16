@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context as CordisContext, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import {
   installModelSelection,
@@ -9,19 +10,30 @@ import {
   type AgentHandle,
   type ModelSelectionRef,
 } from '@deepseek-ai/dsh-agent'
-import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import SessionService, { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
 import type {} from '@deepseek-ai/dsh-session-query'
-import { helpText, parseSlashCommand, toWireEvent, type SessionEventWire } from '@dsh-cc/core'
+import {
+  coalesceReplayedEvents,
+  helpText,
+  parseSlashCommand,
+  toWireEvent,
+  type ProviderDraftWire,
+  type ProviderListItemWire,
+  type SessionEventWire,
+} from '@dsh-cc/core'
 import { getBridge } from './bridge-slot.js'
 import { QuestionBridge } from './questions.js'
 import { findRewindBoundary } from './rewind.js'
 import { SessionLockManager, type SessionLockHandle, type SessionLockOwner } from './session-lock.js'
 
 export const name = 'cc-desktop-host'
-export const inject = ['agents', 'llm', 'sessionQuery']
+export const inject = ['agents', 'llm', 'sessionQuery', 'settings', 'credentials']
 
 /** DSH compaction service seam (service-definition surface only). */
 interface CompactionService {
@@ -121,6 +133,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       emitLocked(sessionId)
     },
   })
+
+  // DSH Web owns a separate official JSONL/Zstd archive under ~/.dsh.  Mount
+  // the official backend in an isolated Cordis tree and use only list/inspect:
+  // Desktop never attaches an Agent to these records and therefore never
+  // becomes a second writer beside `dsh web`.
+  const webSessionsRoot = process.env.DSH_WEB_SESSION_ROOT ?? join(homedir(), '.dsh', 'sessions')
+  let webSessionContext: CordisContext | undefined
+  if (existsSync(webSessionsRoot)) {
+    try {
+      const isolated = new CordisContext()
+      await isolated.plugin(SessionService)
+      await isolated.plugin(JsonlSessionPersistence, { root: webSessionsRoot })
+      webSessionContext = isolated
+    } catch (error) {
+      ctx.logger.warn(
+        `cc-desktop: DSH Web session archive unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
 
   const meta = { cwd: config.cwd ?? process.cwd() }
   const agentOptions = { provider: config.provider, model: config.model }
@@ -659,72 +690,97 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
-  // ── session-history sidebar (official ctx.sessionQuery only) ──
+  // ── unified session navigator ────────────────────────────────────────
+  // Desktop rows are writable/resumable through sessionQuery. DSH Web rows
+  // come from the official JSONL backend mounted above and are preview-only.
   const listSessionsPage = async (
     requestId: string,
     offset: number,
     limit: number,
     query: string,
+    source: 'all' | 'desktop' | 'dsh-web' = 'all',
   ): Promise<void> => {
     try {
-      const all = await ctx.sessionQuery.listSessions()
       const needle = query.trim().toLowerCase()
-      let candidates = all
-      if (needle !== '') {
-        // Metadata-first filter; titles are folded for a bounded candidate set
-        // so a large corpus never loads every session log at once.
-        const metadataMatches = all.filter((record) => {
+      const candidates: Array<{
+        sessionId: string
+        createdAt: number
+        cwd?: string
+        parentSession?: string
+        title?: string
+        source: 'desktop' | 'dsh-web'
+        live: boolean
+        persisted: boolean
+      }> = []
+
+      if (source !== 'dsh-web') {
+        const all = await ctx.sessionQuery.listSessions()
+        const metadataMatches = needle === '' ? all : all.filter((record) => {
           const id = String(record.header.id)
           const cwd = record.header.cwd
           return id.toLowerCase().includes(needle) || (cwd !== undefined && cwd.toLowerCase().includes(needle))
         })
-        candidates = metadataMatches
-        if (metadataMatches.length > 0 && metadataMatches.length <= 200) {
-          const titleResults = await ctx.sessionQuery.readTitleSnapshots(
-            metadataMatches.map((record) => record.header.id),
-          )
-          const titleBySession = new Map<string, string>()
-          for (const result of titleResults) {
-            if (result.status === 'fulfilled' && result.value.title?.title !== undefined) {
-              titleBySession.set(String(result.sessionId), result.value.title.title)
-            }
+        // Title search stays bounded: a small corpus can cheaply inspect every
+        // title snapshot; a large one remains metadata-first.
+        const titleScope = needle !== '' && all.length <= 200 ? all : metadataMatches
+        const titleResults = titleScope.length === 0
+          ? []
+          : await ctx.sessionQuery.readTitleSnapshots(titleScope.map((record) => record.header.id))
+        const titleBySession = new Map<string, string>()
+        for (const result of titleResults) {
+          if (result.status === 'fulfilled' && result.value.title?.title !== undefined) {
+            titleBySession.set(String(result.sessionId), result.value.title.title)
           }
-          const metadataIds = new Set(metadataMatches.map((record) => String(record.header.id)))
-          candidates = metadataMatches.filter((record) => {
-            const id = String(record.header.id)
-            return metadataIds.has(id) ||
-              (titleBySession.get(id) ?? '').toLowerCase().includes(needle)
+        }
+        const desktopMatches = needle === '' ? all : all.filter((record) => {
+          const id = String(record.header.id)
+          return id.toLowerCase().includes(needle) ||
+            (record.header.cwd ?? '').toLowerCase().includes(needle) ||
+            (titleBySession.get(id) ?? '').toLowerCase().includes(needle)
+        })
+        for (const record of desktopMatches) {
+          const sessionId = String(record.header.id)
+          const title = titleBySession.get(sessionId)
+          candidates.push({
+            sessionId,
+            createdAt: record.header.createdAt,
+            ...(record.header.cwd !== undefined ? { cwd: record.header.cwd } : {}),
+            ...(record.header.parentSession !== undefined
+              ? { parentSession: String(record.header.parentSession) }
+              : {}),
+            ...(title !== undefined ? { title } : {}),
+            source: 'desktop',
+            live: record.live,
+            persisted: record.persisted,
           })
         }
       }
 
-      const total = candidates.length
-      const safeOffset = Math.max(0, Math.min(offset, total))
-      const safeLimit = Math.max(1, Math.min(limit, 50))
-      const page = candidates.slice(safeOffset, safeOffset + safeLimit)
-      const titleResults = page.length === 0
-        ? []
-        : await ctx.sessionQuery.readTitleSnapshots(page.map((record) => record.header.id))
-      const titleBySession = new Map<string, string>()
-      for (const result of titleResults) {
-        if (result.status === 'fulfilled' && result.value.title?.title !== undefined) {
-          titleBySession.set(String(result.sessionId), result.value.title.title)
+      if (source !== 'desktop' && webSessionContext !== undefined) {
+        const headers = await webSessionContext.sessionPersistence.list()
+        for (const header of headers) {
+          const sessionId = String(header.id)
+          const cwd = header.cwd
+          if (needle !== '' &&
+              !sessionId.toLowerCase().includes(needle) &&
+              !(cwd ?? '').toLowerCase().includes(needle)) continue
+          candidates.push({
+            sessionId,
+            createdAt: header.createdAt,
+            ...(cwd !== undefined ? { cwd } : {}),
+            ...(header.parentSession !== undefined ? { parentSession: String(header.parentSession) } : {}),
+            source: 'dsh-web',
+            live: false,
+            persisted: true,
+          })
         }
       }
 
-      const items = page.map((record) => ({
-        sessionId: String(record.header.id),
-        createdAt: record.header.createdAt,
-        ...(record.header.cwd !== undefined ? { cwd: record.header.cwd } : {}),
-        ...(record.header.parentSession !== undefined
-          ? { parentSession: String(record.header.parentSession) }
-          : {}),
-        ...(titleBySession.has(String(record.header.id))
-          ? { title: titleBySession.get(String(record.header.id)) }
-          : {}),
-        live: record.live,
-        persisted: record.persisted,
-      }))
+      candidates.sort((a, b) => b.createdAt - a.createdAt)
+      const total = candidates.length
+      const safeOffset = Math.max(0, Math.min(offset, total))
+      const safeLimit = Math.max(1, Math.min(limit, 50))
+      const items = candidates.slice(safeOffset, safeOffset + safeLimit)
       bridge.emit({
         v: 1,
         type: 'sessions/listed',
@@ -741,6 +797,189 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         requestId,
         message: error instanceof Error ? error.message : String(error),
       })
+    }
+  }
+
+  const previewWebSession = async (requestId: string, rawSessionId: string): Promise<void> => {
+    if (webSessionContext === undefined) {
+      emitCommandResult(requestId, 'session/preview', 'error', '未找到 DSH Web 会话目录')
+      return
+    }
+    try {
+      const inspection = await webSessionContext.sessionPersistence.inspect(SessionId(rawSessionId))
+      const wires: SessionEventWire[] = []
+      for (const event of inspection.events) {
+        const wire = toWireEvent(event)
+        if (wire !== undefined) wires.push(wire)
+      }
+      const events = coalesceReplayedEvents(wires)
+      let title: string | undefined
+      for (let index = events.length - 1; index >= 0; index--) {
+        const event = events[index]
+        if (event?.type !== 'session/title') continue
+        const candidate = (event.data as { title?: unknown }).title
+        if (typeof candidate === 'string' && candidate !== '') title = candidate
+        break
+      }
+      bridge.emit({
+        v: 1,
+        type: 'session/previewed',
+        sessionId: rawSessionId,
+        source: 'dsh-web',
+        ...(inspection.meta.cwd !== undefined ? { cwd: inspection.meta.cwd } : {}),
+        ...(title !== undefined ? { title } : {}),
+        events,
+      })
+    } catch (error) {
+      emitCommandResult(
+        requestId,
+        'session/preview',
+        'error',
+        '无法读取 DSH Web 会话',
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+  }
+
+  // ── provider/model settings surface ─────────────────────────────────
+  const providerCredentialRef = (provider: string): string =>
+    `${provider.replaceAll('-', '_').toUpperCase()}_API_KEY`
+
+  const listProviders = async (requestId: string): Promise<void> => {
+    try {
+      const active = new Map(ctx.llm.listProviders().map((item) => [item.id, item]))
+      const configurable = new Map(ctx.llm.listConfigurableProviders().map((item) => [item.provider, item]))
+      const piDescriptor = ctx.settings.describe({ redactSecrets: true })
+        .find((entry) => String(entry.ns) === 'llm-pi-ai')
+      const storedProfiles = (
+        piDescriptor?.value !== null && typeof piDescriptor?.value === 'object'
+          ? (piDescriptor.value as { providers?: Record<string, { apiKeyEnv?: unknown }> }).providers
+          : undefined
+      ) ?? {}
+      const ids = new Set([...active.keys(), ...configurable.keys()])
+      const items: ProviderListItemWire[] = []
+      for (const id of ids) {
+        const activeInfo = active.get(id)
+        const configurableInfo = configurable.get(id)
+        const models = activeInfo === undefined ? [] : await ctx.llm.listModels(id)
+        const storedRef = storedProfiles[id]?.apiKeyEnv
+        const ref = typeof storedRef === 'string'
+          ? storedRef
+          : id === 'deepseek-official' ? 'DEEPSEEK_API_KEY' : providerCredentialRef(id)
+        const credential = await ctx.credentials.describe(credentialRef(ref))
+        items.push({
+          id,
+          name: activeInfo?.name ?? configurableInfo?.displayName ?? id,
+          active: activeInfo !== undefined,
+          configurable: configurableInfo !== undefined,
+          ...(configurableInfo?.declared !== undefined ? { declared: configurableInfo.declared } : {}),
+          ...(configurableInfo?.settingsNs !== undefined ? { settingsNs: configurableInfo.settingsNs } : {}),
+          models: models.map((model) => ({
+            id: model.id,
+            name: model.name,
+            ...(model.description !== undefined ? { description: model.description } : {}),
+          })),
+          credential: {
+            configured: credential.configured,
+            writable: credential.writable,
+            ...(credential.source !== undefined ? { source: credential.source } : {}),
+          },
+        })
+      }
+      items.sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name))
+      bridge.emit({ v: 1, type: 'providers/listed', requestId, items })
+    } catch (error) {
+      bridge.emit({
+        v: 1,
+        type: 'providers/list-error',
+        requestId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const addProvider = async (requestId: string, draft: ProviderDraftWire): Promise<void> => {
+    const providerId = draft.providerId.trim().toLowerCase()
+    const modelIds = [...new Set(draft.modelIds.map((id) => id.trim()).filter(Boolean))]
+    if (!/^[a-z][a-z0-9-]*$/.test(providerId)) {
+      bridge.emit({ v: 1, type: 'provider/save-result', requestId, status: 'error', message: '服务商 ID 只能使用小写字母、数字和连字符，并以字母开头' })
+      return
+    }
+    if (modelIds.length === 0) {
+      bridge.emit({ v: 1, type: 'provider/save-result', requestId, status: 'error', message: '请至少填写一个模型 ID' })
+      return
+    }
+    const baseURL = draft.baseURL?.trim()
+    if (baseURL === undefined || baseURL === '') {
+      bridge.emit({ v: 1, type: 'provider/save-result', requestId, status: 'error', message: '自定义服务商必须填写 API Base URL' })
+      return
+    }
+    try {
+      const url = new URL(baseURL)
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('protocol')
+    } catch {
+      bridge.emit({ v: 1, type: 'provider/save-result', requestId, status: 'error', message: 'API Base URL 必须是有效的 http(s) 地址' })
+      return
+    }
+    try {
+      const ref = providerCredentialRef(providerId)
+      const ns = settingsNamespace('llm-pi-ai')
+      const descriptor = ctx.settings.describe({ redactSecrets: true }).find((entry) => entry.ns === ns)
+      const profile = {
+        displayName: draft.displayName?.trim() || providerId,
+        baseURL,
+        api: draft.api?.trim() || 'openai-completions',
+        apiKeyEnv: ref,
+        models: modelIds.map((id) => ({ id })),
+      }
+      await ctx.settings.mutate(
+        ns,
+        [{ op: 'set', path: ['providers', providerId], value: profile }],
+        descriptor?.revision,
+      )
+      const apiKey = draft.apiKey?.trim()
+      if (apiKey !== undefined && apiKey !== '') await ctx.credentials.set(credentialRef(ref), apiKey)
+      bridge.emit({
+        v: 1,
+        type: 'provider/save-result',
+        requestId,
+        status: 'ok',
+        message: `已添加 ${profile.displayName}；API Key 已交给 Harness credentials 管理`,
+      })
+      await listProviders(requestId)
+    } catch (error) {
+      bridge.emit({
+        v: 1,
+        type: 'provider/save-result',
+        requestId,
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const selectModel = async (
+    requestId: string,
+    provider: string,
+    model: string,
+  ): Promise<void> => {
+    if (currentAgent === undefined || currentSessionId === undefined) {
+      emitCommandResult(requestId, 'model/select', 'error', '当前没有可用会话')
+      return
+    }
+    try {
+      await ctx.llm.resolveModelInfo(provider, model)
+      modelSelection.current = { provider, model }
+      bridge.emit({ v: 1, type: 'model/changed', sessionId: currentSessionId, provider, model })
+      emitCommandResult(requestId, 'model/select', 'ok', `已切换到 ${provider}/${model}，下一次请求生效`)
+    } catch (error) {
+      emitCommandResult(
+        requestId,
+        'model/select',
+        'error',
+        `无法切换到 ${provider}/${model}`,
+        error instanceof Error ? error.message : String(error),
+      )
     }
   }
 
@@ -775,7 +1014,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         void runCommand(command.requestId, command.text)
         break
       case 'sessions/list':
-        void listSessionsPage(command.requestId, command.offset, command.limit, command.query)
+        void listSessionsPage(command.requestId, command.offset, command.limit, command.query, command.source)
+        break
+      case 'session/preview':
+        void previewWebSession(command.requestId, command.sessionId)
+        break
+      case 'providers/list':
+        void listProviders(command.requestId)
+        break
+      case 'provider/add':
+        void addProvider(command.requestId, command.draft)
+        break
+      case 'model/select':
+        void selectModel(command.requestId, command.provider, command.model)
         break
       case 'shutdown':
         void ctx.root.fiber.dispose()
@@ -791,6 +1042,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     void disposeCurrentAgent()
     releaseLock()
     questionBridge.rejectAll()
+    if (webSessionContext !== undefined) void webSessionContext.root.fiber.dispose()
     bridge.close()
   })
 

@@ -1,10 +1,9 @@
 # dsh-cc-desktop
 
-Claude Code 级 **DeepSeek Harness 桌面客户端** —— 与 [dsh-cc-tui](https://github.com/ccch1mneyyy/dsh-TUI)
-共享同一颗 core、同一份会话存储。TUI 管情怀与键盘，桌面端管鼠标、图片与 diff。
+Claude Code 级 **DeepSeek Harness 桌面客户端**。本仓库是独立 Desktop 产品，运行时只依赖
+[DeepSeek Harness 官方包](https://github.com/deepseek-ai/deepseek-harness)，不修改或打包任何第三方 TUI 仓库。
 
-> 状态：**M0 已钉穿**（headless + 桌面真 key 流式全通），现进入 **M1/M2**：core 长出
-> wire-native transcript reducer，渲染层换为 Vite + React 19（Markdown/思考折叠/工具卡片/指标）。
+> 状态：核心桌面链路、问卷、会话锁、命令、回溯、指标、托盘、统一会话导航和多服务商模型配置均已接通。
 > 定位与完整路线图见本仓库 `docs/desktop-plan.md`。
 > 差异化：不做官方 Web UI 的壳 —— 目标是全生态唯一的 CC 级交互桌面端。
 
@@ -17,8 +16,8 @@ Electron App
 │                      无 TTY、无 HTTP 端口（崩溃隔离，OOM 不拖垮 UI）
 │                      + Desktop-only 会话锁（attach/resume 前按 sessionId 加锁）
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
-                       思考折叠、工具卡片、问卷面板、锁占用提示、会话历史侧栏、
-                       斜杠命令菜单、上下文分段进度条、TPS 仪表
+                       思考折叠、工具卡片、问卷面板、锁占用提示、统一会话导航、
+                       DSH Web 只读预览、模型服务商面板、斜杠命令、上下文/TPS
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer + 命令注册表（唯一真源）
@@ -27,14 +26,19 @@ packages/desktop   @dsh-cc/desktop  Electron 壳 + React 渲染层（Vite 构建
 ```
 
 **视图派生只写一份**：`packages/core/src/transcript.ts` 把序列化 `session/event` 流折叠成
-行/状态/指标（对齐 dsh-cc-tui `channel.ts` 的行模型与节流语义）。渲染层只消费该状态。
+行/状态/指标。渲染层只消费该状态。
 
-boot 链路复刻 dsh-cc-tui `scripts/run.ts`，但锚点全部换成 **npm 安装包**
-（无需 DSH 源码快照）：dsh-base 补丁层 → windows 补丁层（win32）→
+boot 锚点全部来自 **Harness 官方 npm 安装包**（无需源码快照）：dsh-base 补丁层 → windows 补丁层（win32）→
 `packages/host/cordis.patch.yml` 桌面层。
 
-**会话互通**：桌面层 SQLite 存储路径与 TUI 完全相同
-（`DSH_CC_SESSION_ROOT ?? ~/.dsh-cc/sessions.sqlite`），两端会话互相可见、可 resume。
+**统一会话导航**：Desktop 自有会话来自 SQLite（`DSH_CC_SESSION_ROOT ??
+~/.dsh-cc/sessions.sqlite`），可 resume/rewind；官方 `dsh web` 的 JSONL/Zstd 会话从
+`~/.dsh/sessions` 只读列出与预览。Desktop 不会对 Web 会话加锁、attach Agent 或追加事件，
+所以不会与正在运行的 Web 客户端形成第二写入者。
+
+**模型与服务商**：模型抽屉读取 `ctx.llm.listProviders()` / `listModels()`；新增的
+OpenAI 兼容端点写入官方 `llm-pi-ai` settings namespace，API Key 交给
+`ctx.credentials` 保存。Bridge 只回传 configured/source/writable 等事实，永不回显密钥。
 
 **会话锁（Desktop-only）**：锁状态放在本项目的 `$DSH_HOME/session-locks/`，不修改
 SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期续租；崩溃后租约
@@ -53,9 +57,8 @@ SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期�
 | `/model [modelId]` | 无参数列出模型；带参数走官方 `installModelSelection()`，下一请求生效，不改历史 |
 | `/rewind <seq>` | 只允许已闭合回合锚点；用户消息截止到其之前最近的 `turn/end`，用官方 fork seed 创建新分支，原会话永不删除/截断 |
 
-**会话历史侧栏**：顶栏「会话」打开。数据只走官方 `ctx.sessionQuery.listSessions()`
-+ `readTitleSnapshots()`；支持分页、id/目录/标题搜索、时间与 live/persisted 状态展示。
-点击任意一行复用现有 `/resume <sessionId>` 原子切换流程（先锁目标、成功再释放旧锁）。
+**会话历史侧栏**：支持全部 / Desktop / DSH Web 来源筛选、分页和搜索。点击 Desktop
+行复用 `/resume <sessionId>` 原子切换；点击 DSH Web 行进入只读预览，并可一键返回仍在线的 Desktop 会话。
 
 **Rewind 原子性**：`/rewind`（或用户消息行的 ↶ 按钮）先锁定新分支 → 官方
 `ctx.agents.create({ seed, meta: { parentSession, seedLength } })` → 安装
@@ -114,6 +117,7 @@ npm run probe:command-host     # 无窗口：/new /resume /model /help 真 Host 
 npm run probe:command-ui       # 无窗口：斜杠菜单渲染 + 命令不进模型
 npm run probe:session-sidebar-host # 无窗口：会话列表分页/搜索 + 锁冲突下切换保持当前
 npm run probe:session-sidebar-ui   # 无窗口：侧栏渲染 + 行点击复用 /resume
+npm run probe:web-provider-host    # 无窗口：DSH Web 只读预览 + 服务商配置/模型切换
 npm run probe:rewind-boundary     # 无窗口：闭合回合边界计算（无 API）
 npm run probe:rewind-host         # 无窗口：fork 分支 + 原会话不变 + 锁流转
 npm run probe:rewind-ui           # 无窗口：用户行 ↶ 按钮 + 命令菜单
@@ -126,6 +130,7 @@ npm run probe:tray-lifecycle      # 无窗口：关闭到托盘/恢复/去重/�
 npm run probe:main-smoke          # 无窗口：真实 main + Tray + Host 冒烟
 npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
 npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
+npm run probe:ui-visual    # 隐藏窗口截图到系统临时目录，供视觉回归检查
 
 # 3. 验证脚本
 npm run check:native       # sqlite 后端 ABI（node:sqlite 内置，无原生绑定）
@@ -133,7 +138,8 @@ npm run bench:ipc          # IPC 吞吐/延迟（burst + 100msg/s paced）
 node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 API）
 ```
 
-> **密钥卫生**：`DEEPSEEK_API_KEY` 只从环境/`.env` 读取，`.env` 已被 gitignore。
+> **密钥卫生**：官方 DeepSeek 可从环境读取；模型面板添加的服务商密钥只交给 Harness
+> credentials provider，settings 里仅存 credential reference。`.env` 已被 gitignore。
 > 不要把 key 粘进任何会提交的文件；一旦在聊天/截图里泄露，立即去平台轮换。
 
 ## 环境变量
@@ -141,10 +147,11 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `DEEPSEEK_API_KEY` | — | 必填（env / .env），不会交互索取 |
-| `DSH_CC_RESUME_SESSION` | — | resume 指定会话（与 TUI 的 dsh-cc.cmd 对齐） |
-| `DSH_CC_SESSION_ROOT` | `~/.dsh-cc/sessions.sqlite` | 会话库路径，**勿改**否则与 TUI 失联 |
-| `DSH_CC_DESKTOP_JSONL` | — | `=1` 时弃用 sqlite 改 jsonl（ABI 逃生门；会话不再与 TUI 共享） |
-| `DSH_HOME` | `~/.dsh-cc-desktop` | 桌面端 profile/诊断目录（刻意独立于 TUI 的 ~/.dsh-cc） |
+| `DSH_CC_RESUME_SESSION` | — | 启动时 resume 指定的 Desktop 会话 |
+| `DSH_CC_SESSION_ROOT` | `~/.dsh-cc/sessions.sqlite` | Desktop 自有会话库路径 |
+| `DSH_CC_DESKTOP_JSONL` | — | `=1` 时将 Desktop 存储改为 JSONL（ABI 逃生门） |
+| `DSH_HOME` | `~/.dsh-cc-desktop` | Desktop profile / settings / credentials / 诊断目录 |
+| `DSH_WEB_SESSION_ROOT` | `~/.dsh/sessions` | 官方 DSH Web JSONL/Zstd 会话只读目录 |
 | `DSH_CC_PERSONA` / `CC_TUI_PERSONA` | coding agent | 双端共享 persona |
 
 ## M0 验收清单
@@ -155,7 +162,7 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 - [x] `npm run bench:ipc` paced 段 max rtt < 50ms（实测 7.19ms；burst 78k 信封/秒）
 - [x] 假 key boot 冒烟：cordis 树 headless 全量启动，DeepSeek 真实 401 穿透全链路（退出码 1）
 - [x] `npm run probe:desktop`：Electron 运行时（内嵌 Node 24）boot 全通，packages/host 在 boot 后完好
-- [x] TUI 会话 `--resume` 互通抽测（桌面发起 → `dsh-cc --resume` 接续）
+- [x] 官方 DSH Web JSONL/Zstd 会话只读列出与预览
 
 ## 已知限制（M0→M2）
 

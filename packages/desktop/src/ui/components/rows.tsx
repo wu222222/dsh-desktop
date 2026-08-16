@@ -9,7 +9,7 @@ export function RowView({ row }: { row: TranscriptRow }) {
       return (
         <div className="row user">
           <span className="user-text">{row.text}</span>
-          {typeof row.seq === 'number' ? (
+          {typeof row.seq === 'number' && store.preview === null ? (
             <button
               type="button"
               className="rewind-btn"

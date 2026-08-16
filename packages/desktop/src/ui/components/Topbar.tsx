@@ -2,42 +2,34 @@ import { store } from '../store'
 import { ContextBar, TpsBadge } from './StatusMetrics'
 
 const STATUS_LABEL: Record<string, string> = {
-  booting: 'booting…',
-  idle: 'idle',
-  working: 'working…',
-  locked: 'locked',
-  error: 'error',
+  booting: '正在启动', idle: '已就绪', working: '思考中', locked: '会话占用', error: '发生错误',
 }
 
 export function Topbar() {
-  const m = store.state.metrics
-  const title = store.state.title || (store.sessionId ? store.sessionId.slice(0, 8) + '…' : '')
+  const metrics = store.state.metrics
+  const viewedId = store.preview?.sessionId ?? store.sessionId
+  const title = store.preview?.title || store.state.title || (viewedId ? `会话 ${viewedId.slice(0, 8)}` : '新会话')
+  const cwd = store.preview?.cwd ?? store.cwd
 
   return (
     <header className="topbar">
-      <div className="brand">
-        <span className="whale">🐋</span>
-        <span className="brand-name">
-          DEEPSEEK HARNESS <em>· desktop</em>
-        </span>
+      <div className="conversation-heading">
+        {!store.sidebarOpen ? <button type="button" className="icon-btn nav-open" onClick={store.toggleSidebar} aria-label="打开会话侧栏">☰</button> : null}
+        <div>
+          <div className="title-line">
+            <h1>{title}</h1>
+            {store.preview ? <span className="readonly-chip">DSH Web · 只读</span> : null}
+          </div>
+          <span className="cwd" title={cwd}>{cwd || '等待工作目录'}</span>
+        </div>
       </div>
-      <div className="metrics">
-        {m.model ? <span className="metric">{m.model}</span> : null}
-        {m.reasoningEffort ? <span className="metric">effort {m.reasoningEffort}</span> : null}
-        <ContextBar />
-        <TpsBadge />
-        {m.totalOutputTokens > 0 ? (
-          <span className="metric">
-            ↑{m.totalInputTokens >= 1_000 ? (m.totalInputTokens / 1_000).toFixed(1) + 'k' : m.totalInputTokens} ↓{m.totalOutputTokens >= 1_000 ? (m.totalOutputTokens / 1_000).toFixed(1) + 'k' : m.totalOutputTokens}
-          </span>
-        ) : null}
-      </div>
-      <div className="status">
-        <button type="button" className="btn btn-ghost sidebar-toggle" onClick={() => store.toggleSidebar()} title="会话历史">
-          会话
+      <div className="topbar-actions">
+        <div className="metrics"><ContextBar /><TpsBadge /></div>
+        <button type="button" className="model-switch" onClick={store.toggleProviders} title="切换模型或添加服务商">
+          <span className="model-provider">{metrics.provider || 'provider'}</span>
+          <strong>{metrics.model || '选择模型'}</strong><span>⌄</span>
         </button>
-        <span className={`pill pill-${store.status}`}>{STATUS_LABEL[store.status] ?? store.status}</span>
-        <span className="session-label" title={store.sessionId}>{title}</span>
+        <span className={`status-pill status-${store.status}`}><i />{STATUS_LABEL[store.status] ?? store.status}</span>
       </div>
     </header>
   )

@@ -19,7 +19,15 @@ declare global {
       /** Run a slash command on the Agent Host (never sent as a user message). */
       runCommand(text: string, requestId: string): void
       /** Query the official session-history service with pagination/search. */
-      listSessions(requestId: string, offset: number, limit: number, query: string): void
+      listSessions(requestId: string, offset: number, limit: number, query: string, source?: 'all' | 'desktop' | 'dsh-web'): void
+      /** Read-only preview of an official DSH Web JSONL session. */
+      previewSession(requestId: string, sessionId: string): void
+      /** List active/configurable model provider routes (never credential values). */
+      listProviders(requestId: string): void
+      /** Add an official llm-pi-ai provider profile; apiKey is write-only. */
+      addProvider(requestId: string, draft: import('@dsh-cc/core').ProviderDraftWire): void
+      /** Select an active provider/model for the next Agent request. */
+      selectModel(requestId: string, provider: string, model: string): void
     }
   }
 }

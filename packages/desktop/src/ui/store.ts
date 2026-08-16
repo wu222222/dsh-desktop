@@ -1,9 +1,21 @@
-import { createTranscriptState, applyTranscriptEvent, appendNoticeRow } from '@dsh-cc/core'
-import type { TranscriptState, QuestionWire, SessionLockOwnerWire, SessionListItemWire } from '@dsh-cc/core'
+import {
+  appendNoticeRow,
+  applyTranscriptEvent,
+  createTranscriptState,
+  foldTranscriptEvents,
+} from '@dsh-cc/core'
+import type {
+  ProviderDraftWire,
+  ProviderListItemWire,
+  QuestionWire,
+  SessionListItemWire,
+  SessionLockOwnerWire,
+  TranscriptState,
+} from '@dsh-cc/core'
 
 export type ConnStatus = 'booting' | 'idle' | 'working' | 'locked' | 'error'
+export type SessionSource = 'all' | 'desktop' | 'dsh-web'
 
-/** The question the renderer should display now, or null when idle. */
 export interface ActiveQuestion {
   key: string
   question: QuestionWire
@@ -12,24 +24,23 @@ export interface ActiveQuestion {
   answered: number
 }
 
-/** A session owned by another live Desktop instance. */
 export interface LockedSession {
   sessionId: string
   owner?: SessionLockOwnerWire
 }
 
-/**
- * Renderer-side store: folds host envelopes into the core transcript
- * view-model and exposes a version counter for `useSyncExternalStore`.
- *
- * Mirrors dsh-cc-tui's reactive contract (external store + version counter),
- * including the ~16 ms trailing-edge notification throttle — LLM chunks can
- * arrive at 100–300 events/s and waking React per event would commit the
- * whole tree per token. State mutation stays synchronous; only the wake-up
- * is coalesced.
- */
+export interface SessionPreview {
+  sessionId: string
+  source: 'dsh-web'
+  title?: string
+  cwd?: string
+}
+
+/** Renderer store. Live Desktop state is retained while a read-only DSH Web
+ * session is being previewed, so returning never reloads or mutates the Agent. */
 class TranscriptStore {
-  state: TranscriptState = createTranscriptState()
+  private liveState: TranscriptState = createTranscriptState()
+  state: TranscriptState = this.liveState
   version = 0
   status: ConnStatus = 'booting'
   sessionId = ''
@@ -40,23 +51,30 @@ class TranscriptStore {
   activeQuestion: ActiveQuestion | null = null
   locked: LockedSession | null = null
   helpOpen = false
-  sidebarOpen = false
+  sidebarOpen = true
+  preview: SessionPreview | null = null
+
   sessions: SessionListItemWire[] = []
   sessionsTotal = 0
   sessionsOffset = 0
   sessionsLimit = 20
   sessionsQuery = ''
+  sessionsSource: SessionSource = 'all'
   sessionsLoading = false
   sessionsError = ''
+
+  providerOpen = false
+  providers: ProviderListItemWire[] = []
+  providersLoading = false
+  providersError = ''
+  providerSaveMessage = ''
 
   private listeners = new Set<() => void>()
   private pending = false
 
   subscribe = (fn: () => void): (() => void) => {
     this.listeners.add(fn)
-    return () => {
-      this.listeners.delete(fn)
-    }
+    return () => this.listeners.delete(fn)
   }
 
   getVersion = (): number => this.version
@@ -68,6 +86,11 @@ class TranscriptStore {
       this.pending = false
       for (const listener of this.listeners) listener()
     }, 16)
+  }
+
+  private changed(): void {
+    this.version++
+    this.notify()
   }
 
   handleEnvelope = (envelope: any): void => {
@@ -88,9 +111,25 @@ class TranscriptStore {
         this.resumed = Boolean(envelope.resumed)
         this.cwd = envelope.cwd ?? ''
         this.locked = null
-        this.state = createTranscriptState()
+        this.liveState = createTranscriptState()
+        this.state = this.liveState
+        this.preview = null
         this.status = 'idle'
         break
+      case 'session/previewed': {
+        const previewState = createTranscriptState()
+        foldTranscriptEvents(previewState, Array.isArray(envelope.events) ? envelope.events : [])
+        if (typeof envelope.title === 'string' && envelope.title !== '') previewState.title = envelope.title
+        this.preview = {
+          sessionId: envelope.sessionId ?? '',
+          source: 'dsh-web',
+          ...(typeof envelope.title === 'string' ? { title: envelope.title } : {}),
+          ...(typeof envelope.cwd === 'string' ? { cwd: envelope.cwd } : {}),
+        }
+        this.state = previewState
+        this.sidebarOpen = false
+        break
+      }
       case 'session/locked':
         this.locked = {
           sessionId: envelope.sessionId ?? '',
@@ -99,12 +138,13 @@ class TranscriptStore {
         this.status = 'locked'
         break
       case 'session/event':
-        if (envelope.event) applyTranscriptEvent(this.state, envelope.event)
-        this.status = this.state.working ? 'working' : 'idle'
+        if (envelope.event) applyTranscriptEvent(this.liveState, envelope.event)
+        if (this.preview === null) this.state = this.liveState
+        this.status = this.liveState.working ? 'working' : 'idle'
         break
       case 'agent/status':
         if (envelope.status === 'running') this.status = 'working'
-        else if (!this.state.working) this.status = 'idle'
+        else if (!this.liveState.working) this.status = 'idle'
         break
       case 'question/ask':
         this.activeQuestion = {
@@ -120,8 +160,8 @@ class TranscriptStore {
         const lines = Array.isArray(envelope.lines)
           ? envelope.lines.filter((line: unknown): line is string => typeof line === 'string')
           : []
-        const text = [title, ...lines].filter((line) => line !== '').join('\n')
-        appendNoticeRow(this.state, text)
+        appendNoticeRow(this.liveState, [title, ...lines].filter(Boolean).join('\n'))
+        if (this.preview === null) this.state = this.liveState
         break
       }
       case 'question/dismiss':
@@ -130,12 +170,13 @@ class TranscriptStore {
       case 'command/result': {
         const mark = envelope.status === 'ok' ? '✓' : '✗'
         const detail = typeof envelope.detail === 'string' && envelope.detail !== '' ? `\n${envelope.detail}` : ''
-        appendNoticeRow(this.state, `${mark} ${envelope.message ?? ''}${detail}`)
+        appendNoticeRow(this.preview === null ? this.liveState : this.state, `${mark} ${envelope.message ?? ''}${detail}`)
         break
       }
       case 'model/changed':
-        if (typeof envelope.provider === 'string') this.state.metrics.provider = envelope.provider
-        if (typeof envelope.model === 'string') this.state.metrics.model = envelope.model
+        if (typeof envelope.provider === 'string') this.liveState.metrics.provider = envelope.provider
+        if (typeof envelope.model === 'string') this.liveState.metrics.model = envelope.model
+        if (this.preview === null) this.state = this.liveState
         break
       case 'sessions/listed':
         this.sessions = Array.isArray(envelope.items) ? envelope.items : []
@@ -149,6 +190,19 @@ class TranscriptStore {
         this.sessionsLoading = false
         this.sessionsError = envelope.message ?? 'session history query failed'
         break
+      case 'providers/listed':
+        this.providers = Array.isArray(envelope.items) ? envelope.items : []
+        this.providersLoading = false
+        this.providersError = ''
+        break
+      case 'providers/list-error':
+        this.providersLoading = false
+        this.providersError = envelope.message ?? 'provider query failed'
+        break
+      case 'provider/save-result':
+        this.providerSaveMessage = envelope.message ?? ''
+        if (envelope.status === 'error') this.providersError = envelope.message ?? 'provider save failed'
+        break
       case 'error':
         this.fatalError = `[${envelope.where}] ${envelope.message}`
         this.status = 'error'
@@ -156,25 +210,13 @@ class TranscriptStore {
       default:
         break
     }
-    this.version++
-    this.notify()
+    this.changed()
   }
 
-  send = (text: string): void => {
-    window.dshcc.send(text)
-  }
-
-  cancel = (): void => {
-    window.dshcc.cancel()
-  }
-
-  answerQuestion = (selected: string[], custom?: string): void => {
-    window.dshcc.answerQuestion(selected, custom)
-  }
-
-  abortQuestion = (): void => {
-    window.dshcc.abortQuestion()
-  }
+  send = (text: string): void => window.dshcc.send(text)
+  cancel = (): void => window.dshcc.cancel()
+  answerQuestion = (selected: string[], custom?: string): void => window.dshcc.answerQuestion(selected, custom)
+  abortQuestion = (): void => window.dshcc.abortQuestion()
 
   retryLock = (): void => {
     this.locked = null
@@ -182,54 +224,74 @@ class TranscriptStore {
     window.dshcc.retryLock()
   }
 
-  runCommand = (text: string): void => {
-    window.dshcc.runCommand(text, crypto.randomUUID())
-  }
+  runCommand = (text: string): void => window.dshcc.runCommand(text, crypto.randomUUID())
 
-  /** Renderer-side parse failure (unknown command / wrong args). */
   rejectLocalCommand = (message: string): void => {
     appendNoticeRow(this.state, `✗ ${message}`)
-    this.version++
-    this.notify()
+    this.changed()
   }
 
-  openHelp = (): void => {
-    this.helpOpen = true
-    this.version++
-    this.notify()
-  }
-
-  closeHelp = (): void => {
-    this.helpOpen = false
-    this.version++
-    this.notify()
-  }
+  openHelp = (): void => { this.helpOpen = true; this.changed() }
+  closeHelp = (): void => { this.helpOpen = false; this.changed() }
 
   toggleSidebar = (): void => {
     this.sidebarOpen = !this.sidebarOpen
-    if (this.sidebarOpen) this.requestSessions(0, this.sessionsQuery)
-    this.version++
-    this.notify()
+    if (this.sidebarOpen) this.requestSessions(0, this.sessionsQuery, this.sessionsSource)
+    this.changed()
   }
 
-  requestSessions = (offset: number, query: string): void => {
+  requestSessions = (offset: number, query: string, source: SessionSource = this.sessionsSource): void => {
     this.sessionsLoading = true
     this.sessionsError = ''
     this.sessionsQuery = query
-    this.version++
-    this.notify()
-    window.dshcc.listSessions(crypto.randomUUID(), offset, this.sessionsLimit, query)
+    this.sessionsSource = source
+    window.dshcc.listSessions(crypto.randomUUID(), offset, this.sessionsLimit, query, source)
+    this.changed()
   }
 
-  /** Clicking a sidebar row reuses the atomic /resume command + lock flow. */
-  openSession = (sessionId: string): void => {
-    if (sessionId === this.sessionId) {
-      this.sidebarOpen = false
-      this.version++
-      this.notify()
+  openSession = (session: SessionListItemWire): void => {
+    if (session.source === 'dsh-web') {
+      window.dshcc.previewSession(crypto.randomUUID(), session.sessionId)
       return
     }
-    this.runCommand(`/resume ${sessionId}`)
+    if (session.sessionId === this.sessionId) {
+      this.restoreLiveSession()
+      this.sidebarOpen = false
+      return
+    }
+    this.runCommand(`/resume ${session.sessionId}`)
+  }
+
+  restoreLiveSession = (): void => {
+    this.preview = null
+    this.state = this.liveState
+    this.changed()
+  }
+
+  toggleProviders = (): void => {
+    this.providerOpen = !this.providerOpen
+    this.providerSaveMessage = ''
+    if (this.providerOpen) this.requestProviders()
+    this.changed()
+  }
+
+  requestProviders = (): void => {
+    this.providersLoading = true
+    this.providersError = ''
+    window.dshcc.listProviders(crypto.randomUUID())
+    this.changed()
+  }
+
+  addProvider = (draft: ProviderDraftWire): void => {
+    this.providerSaveMessage = ''
+    this.providersError = ''
+    window.dshcc.addProvider(crypto.randomUUID(), draft)
+  }
+
+  selectModel = (provider: string, model: string): void => {
+    window.dshcc.selectModel(crypto.randomUUID(), provider, model)
+    this.providerOpen = false
+    this.changed()
   }
 }
 

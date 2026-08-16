@@ -59,8 +59,47 @@ export interface SessionListItemWire {
   cwd?: string
   parentSession?: string
   title?: string
+  /** Desktop's writable store or the official DSH Web JSONL archive. */
+  source: 'desktop' | 'dsh-web'
   live: boolean
   persisted: boolean
+}
+
+/** One provider model shown by the Desktop model switcher. */
+export interface ProviderModelWire {
+  id: string
+  name: string
+  description?: string
+}
+
+/** Credential facts are deliberately value-free. */
+export interface ProviderCredentialWire {
+  configured: boolean
+  writable: boolean
+  source?: string
+}
+
+/** One active or configurable provider route. */
+export interface ProviderListItemWire {
+  id: string
+  name: string
+  active: boolean
+  configurable: boolean
+  declared?: boolean
+  settingsNs?: string
+  models: ProviderModelWire[]
+  credential?: ProviderCredentialWire
+}
+
+/** Draft accepted by the official llm-pi-ai settings namespace. */
+export interface ProviderDraftWire {
+  providerId: string
+  displayName?: string
+  baseURL?: string
+  api?: string
+  modelIds: string[]
+  /** Write-only over the bridge; the Host never echoes it. */
+  apiKey?: string
 }
 
 /** Host → UI envelopes. */
@@ -76,6 +115,15 @@ export type HostEvent =
       sessionsRoot: string
     }
   | { v: 1; type: 'session/attached'; sessionId: string; resumed: boolean; cwd: string }
+  | {
+      v: 1
+      type: 'session/previewed'
+      sessionId: string
+      source: 'dsh-web'
+      cwd?: string
+      title?: string
+      events: SessionEventWire[]
+    }
   | { v: 1; type: 'session/event'; sessionId: string; event: SessionEventWire }
   | { v: 1; type: 'agent/status'; sessionId: string; status: string }
   | {
@@ -132,6 +180,20 @@ export type HostEvent =
       requestId: string
       message: string
     }
+  | {
+      v: 1
+      type: 'providers/listed'
+      requestId: string
+      items: ProviderListItemWire[]
+    }
+  | { v: 1; type: 'providers/list-error'; requestId: string; message: string }
+  | {
+      v: 1
+      type: 'provider/save-result'
+      requestId: string
+      status: 'ok' | 'error'
+      message: string
+    }
   | { v: 1; type: 'error'; where: string; message: string; detail?: string }
 
 /** UI → Host commands (M0 surface; grows with the TUI command set in M3). */
@@ -154,7 +216,12 @@ export type UiCommand =
       offset: number
       limit: number
       query: string
+      source?: 'all' | 'desktop' | 'dsh-web'
     }
+  | { v: 1; type: 'session/preview'; requestId: string; sessionId: string }
+  | { v: 1; type: 'providers/list'; requestId: string }
+  | { v: 1; type: 'provider/add'; requestId: string; draft: ProviderDraftWire }
+  | { v: 1; type: 'model/select'; requestId: string; provider: string; model: string }
   | { v: 1; type: 'shutdown' }
 
 /** Bidirectional transport seam. Implemented by the stdio JSON-lines bridge

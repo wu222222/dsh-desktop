@@ -7,6 +7,7 @@ export function Composer() {
   const [menuIndex, setMenuIndex] = useState(0)
   const working = store.state.working
   const locked = store.locked !== null
+  const readonly = store.preview !== null
   const slash = text.trimStart().startsWith('/')
   const matches = slash ? matchCommands(text) : []
   const selectedIndex = Math.min(menuIndex, Math.max(0, matches.length - 1))
@@ -65,7 +66,7 @@ export function Composer() {
   }
 
   const send = () => {
-    if (locked) return
+    if (locked || readonly) return
     if (slash) {
       executeSlash(text)
       return
@@ -105,11 +106,12 @@ export function Composer() {
   }
 
   return (
-    <footer className="composer">
+    <footer className="composer-shell">
+      <div className="composer">
       <textarea
         rows={2}
-        disabled={locked}
-        placeholder={locked ? '会话已被占用 — 关闭占用窗口后重试' : '发消息或输入 / 命令…（Enter 发送，Shift+Enter 换行）'}
+        disabled={locked || readonly}
+        placeholder={readonly ? '这是 DSH Web 只读预览 — 返回 Desktop 会话后可继续对话' : locked ? '会话已被占用 — 关闭占用窗口后重试' : '向 Harness 发送消息…'}
         value={text}
         onChange={(event) => {
           setText(event.target.value)
@@ -140,12 +142,14 @@ export function Composer() {
         </div>
       ) : null}
       <div className="composer-actions">
-        <button className="btn btn-ghost" onClick={() => store.cancel()} disabled={!working || locked} title="中断当前回合">
-          停止
+        <span className="composer-hint">Enter 发送 · Shift Enter 换行</span>
+        <button className="icon-btn stop-btn" onClick={() => store.cancel()} disabled={!working || locked || readonly} title="中断当前回合">
+          ■
         </button>
-        <button className="btn btn-primary" onClick={send} disabled={locked} title="发送">
-          发送
+        <button className="send-btn" onClick={send} disabled={locked || readonly || text.trim() === ''} title="发送">
+          ↑
         </button>
+      </div>
       </div>
     </footer>
   )

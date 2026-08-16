@@ -8,7 +8,7 @@
  * Tray/notification policy lives in tray-controller.mjs. Default window
  * close still quits; "关闭到托盘" is opt-in.
  */
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu } from 'electron'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -95,6 +95,9 @@ function shutdown() {
 }
 
 app.whenReady().then(() => {
+  // The product UI owns all commands; remove Chromium's default File/Edit…
+  // menu so the conversation workspace gets the full window chrome.
+  Menu.setApplicationMenu(null)
   tray = new DesktopTrayController({
     getWindow: () => win,
     createWindow,

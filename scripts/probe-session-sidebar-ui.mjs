@@ -52,7 +52,6 @@ app.whenReady().then(() => {
     win.webContents.send('dsh-cc:host', {
       v: 1, type: 'session/attached', sessionId: 'session-current', resumed: false, cwd: 'C:\\work',
     })
-    await win.webContents.executeJavaScript(`document.querySelector('.sidebar-toggle').click()`)
     win.webContents.send('dsh-cc:host', {
       v: 1,
       type: 'sessions/listed',
@@ -63,11 +62,11 @@ app.whenReady().then(() => {
       items: [
         {
           sessionId: 'session-current', createdAt: Date.now() - 1000, cwd: 'C:\\work',
-          title: '当前会话', live: true, persisted: true,
+          title: '当前会话', source: 'desktop', live: true, persisted: true,
         },
         {
           sessionId: 'session-other', createdAt: Date.now() - 2000, cwd: 'C:\\other',
-          title: '另一个会话', live: false, persisted: true,
+          title: '另一个会话', source: 'desktop', live: false, persisted: true,
         },
       ],
     })
@@ -80,7 +79,7 @@ app.whenReady().then(() => {
       hasSearch: !!document.querySelector('.sidebar-search input'),
       pager: document.querySelector('.sidebar-pager')?.textContent ?? '',
     }))()`)
-    check('sidebar opens from topbar button', report.open)
+    check('unified session navigator is visible', report.open)
     check('two listed sessions render', report.items.length === 2)
     check('current session is marked', report.current === 1)
     check('search input and pager render', report.hasSearch && report.pager.includes('/ 2'))

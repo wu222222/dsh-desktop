@@ -29,7 +29,19 @@ contextBridge.exposeInMainWorld('dshcc', {
   runCommand(text, requestId) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'command/run', requestId, text })
   },
-  listSessions(requestId, offset, limit, query) {
-    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'sessions/list', requestId, offset, limit, query })
+  listSessions(requestId, offset, limit, query, source) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'sessions/list', requestId, offset, limit, query, source })
+  },
+  previewSession(requestId, sessionId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'session/preview', requestId, sessionId })
+  },
+  listProviders(requestId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'providers/list', requestId })
+  },
+  addProvider(requestId, draft) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'provider/add', requestId, draft })
+  },
+  selectModel(requestId, provider, model) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'model/select', requestId, provider, model })
   },
 })
