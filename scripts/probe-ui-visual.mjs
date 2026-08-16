@@ -11,6 +11,8 @@ const root = path.resolve(here, '..')
 const entry = path.join(root, 'packages', 'desktop', 'dist', 'renderer', 'index.html')
 const preload = path.join(root, 'packages', 'desktop', 'src', 'preload', 'preload.mjs')
 const output = path.join(tmpdir(), 'dsh-desktop-workspace.png')
+const pickerOutput = path.join(tmpdir(), 'dsh-desktop-model-picker.png')
+const providersOutput = path.join(tmpdir(), 'dsh-desktop-provider-manager-v3.png')
 if (!existsSync(entry)) process.exit(1)
 
 app.whenReady().then(() => {
@@ -31,13 +33,57 @@ app.whenReady().then(() => {
         { sessionId: 'ef9df98a-2001-41a8-bb9a-44e4057550db', createdAt: Date.now() - 172800000, cwd: 'F:\\vibeprojects\\dsh-desktop', title: '斜杠命令实现', source: 'desktop', live: false, persisted: true },
       ],
     })
+    win.webContents.send('dsh-cc:host', {
+      v: 1, type: 'providers/listed', requestId: 'visual-providers',
+      items: [
+        { id: 'deepseek-official', name: 'DeepSeek', active: true, configurable: true, models: [
+          { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
+          { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+        ], credential: { configured: true, writable: true, source: 'env' } },
+        { id: 'openrouter', name: 'OpenRouter', active: true, configurable: true, declared: true, models: [
+          { id: 'anthropic/claude-sonnet-4.6', name: 'Claude Sonnet 4.6' },
+          { id: 'qwen/qwen3-coder', name: 'Qwen3 Coder' },
+        ], credential: { configured: true, writable: true, source: 'file' } },
+        { id: 'unused-dormant', name: 'Dormant Provider', active: false, configurable: true, models: [], credential: { configured: false, writable: true } },
+      ],
+    })
     await new Promise((resolve) => setTimeout(resolve, 800))
     const image = await win.webContents.capturePage()
-    await image.toPNG()
     const { writeFile } = await import('node:fs/promises')
     await writeFile(output, image.toPNG())
+    await win.webContents.executeJavaScript(`document.querySelector('.composer-model-button').click()`)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const report = await win.webContents.executeJavaScript(`(() => ({
+      popover: !!document.querySelector('.model-popover'),
+      models: document.querySelectorAll('.model-option').length,
+      groups: document.querySelectorAll('.model-group').length,
+      oldCards: document.querySelectorAll('.provider-card').length,
+      topbarPicker: document.querySelectorAll('.topbar .model-switch').length,
+      dormantVisible: document.body.textContent.includes('Dormant Provider'),
+    }))()`)
+    console.log('[visual] compact picker:', JSON.stringify(report))
+    const pickerImage = await win.webContents.capturePage()
+    await writeFile(pickerOutput, pickerImage.toPNG())
+    await win.webContents.executeJavaScript(`document.querySelector('.manage-providers').click()`)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const managerReport = await win.webContents.executeJavaScript(`(() => ({
+      title: document.querySelector('.model-popover-head strong')?.textContent,
+      rows: document.querySelectorAll('.provider-row').length,
+      addActions: document.querySelectorAll('.provider-add-row').length,
+      forms: document.querySelectorAll('.compact-provider-form').length,
+      dormantVisible: document.body.textContent.includes('Dormant Provider'),
+    }))()`)
+    console.log('[visual] compact provider manager:', JSON.stringify(managerReport))
+    win.showInactive()
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    const providersImage = await win.webContents.capturePage()
+    await writeFile(providersOutput, providersImage.toPNG())
     console.log(output)
-    app.exit(0)
+    console.log(pickerOutput)
+    console.log(providersOutput)
+    const ok = report.popover && report.models === 4 && report.groups === 2 && report.oldCards === 0 && report.topbarPicker === 0 && !report.dormantVisible &&
+      managerReport.title === '服务商' && managerReport.rows === 2 && managerReport.addActions === 1 && managerReport.forms === 0 && !managerReport.dormantVisible
+    app.exit(ok ? 0 : 1)
   })
   win.loadFile(entry)
 })

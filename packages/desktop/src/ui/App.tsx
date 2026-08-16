@@ -22,9 +22,9 @@ export function App() {
           <QuestionPanel />
           <HelpPanel />
         </div>
+        <ProviderPanel />
         <Composer />
       </section>
-      <ProviderPanel />
     </div>
   )
 }

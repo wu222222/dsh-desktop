@@ -6,7 +6,6 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 export function Topbar() {
-  const metrics = store.state.metrics
   const viewedId = store.preview?.sessionId ?? store.sessionId
   const title = store.preview?.title || store.state.title || (viewedId ? `会话 ${viewedId.slice(0, 8)}` : '新会话')
   const cwd = store.preview?.cwd ?? store.cwd
@@ -25,10 +24,6 @@ export function Topbar() {
       </div>
       <div className="topbar-actions">
         <div className="metrics"><ContextBar /><TpsBadge /></div>
-        <button type="button" className="model-switch" onClick={store.toggleProviders} title="切换模型或添加服务商">
-          <span className="model-provider">{metrics.provider || 'provider'}</span>
-          <strong>{metrics.model || '选择模型'}</strong><span>⌄</span>
-        </button>
         <span className={`status-pill status-${store.status}`}><i />{STATUS_LABEL[store.status] ?? store.status}</span>
       </div>
     </header>

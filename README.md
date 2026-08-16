@@ -17,7 +17,7 @@ Electron App
 │                      + Desktop-only 会话锁（attach/resume 前按 sessionId 加锁）
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
                        思考折叠、工具卡片、问卷面板、锁占用提示、统一会话导航、
-                       DSH Web 只读预览、模型服务商面板、斜杠命令、上下文/TPS
+                       DSH Web 只读预览、轻量模型选择、斜杠命令、上下文/TPS
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer + 命令注册表（唯一真源）
@@ -36,8 +36,9 @@ boot 锚点全部来自 **Harness 官方 npm 安装包**（无需源码快照）
 `~/.dsh/sessions` 只读列出与预览。Desktop 不会对 Web 会话加锁、attach Agent 或追加事件，
 所以不会与正在运行的 Web 客户端形成第二写入者。
 
-**模型与服务商**：模型抽屉读取 `ctx.llm.listProviders()` / `listModels()`；新增的
-OpenAI 兼容端点写入官方 `llm-pi-ai` settings namespace，API Key 交给
+**模型与服务商**：输入框旁的轻量选择器读取 `ctx.llm.listProviders()` / `listModels()`，
+默认只展示已启用服务商的可用模型；服务商管理和新增 OpenAI 兼容端点放在二级页面，避免
+日常切换被配置细节淹没。端点写入官方 `llm-pi-ai` settings namespace，API Key 交给
 `ctx.credentials` 保存。Bridge 只回传 configured/source/writable 等事实，永不回显密钥。
 
 **会话锁（Desktop-only）**：锁状态放在本项目的 `$DSH_HOME/session-locks/`，不修改

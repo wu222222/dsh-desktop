@@ -142,6 +142,9 @@ export function Composer() {
         </div>
       ) : null}
       <div className="composer-actions">
+        <button type="button" className="composer-model-button" onClick={store.toggleProviders} title={`${store.state.metrics.provider || ''}/${store.state.metrics.model || ''}`}>
+          <span aria-hidden="true">◇</span><strong>{store.state.metrics.model || '选择模型'}</strong><span>⌄</span>
+        </button>
         <span className="composer-hint">Enter 发送 · Shift Enter 换行</span>
         <button className="icon-btn stop-btn" onClick={() => store.cancel()} disabled={!working || locked || readonly} title="中断当前回合">
           ■

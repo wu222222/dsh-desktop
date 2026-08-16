@@ -113,7 +113,7 @@ export function SessionSidebar() {
       </div>
 
       <button type="button" className="sidebar-settings" onClick={store.toggleProviders}>
-        <span>⚙</span><span>模型与服务商</span><span>›</span>
+        <span>◇</span><span>模型设置</span><span>›</span>
       </button>
     </aside>
   )
