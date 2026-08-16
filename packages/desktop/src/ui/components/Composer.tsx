@@ -267,6 +267,9 @@ export function Composer() {
         <button type="button" className="composer-model-button" onClick={store.toggleProviders} title={`${store.state.metrics.provider || ''}/${store.state.metrics.model || ''}`}>
           <span aria-hidden="true">◇</span><strong>{store.state.metrics.model || '选择模型'}</strong><span>⌄</span>
         </button>
+        <button type="button" className="composer-agent-button" onClick={store.toggleAgentPresets} disabled={locked || readonly || working} title="选择 Agent 模式">
+          <span>◎</span><strong>{(store.agentPresets.find((preset) => preset.id === store.currentAgentPreset)?.name ?? store.currentAgentPreset) || 'Agent'}</strong><span>⌄</span>
+        </button>
         {store.state.planMode ? (
           <button type="button" className="composer-mode-chip plan" onClick={() => store.runCommand('/plan off')} disabled={locked || readonly} title="退出 Plan mode">
             Plan ×

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { store, type SessionSource } from '../store'
 
 function formatDate(epochMs: number): string {
@@ -30,10 +30,32 @@ export function SessionSidebar() {
     return () => clearTimeout(timer)
   }, [query, store.sidebarOpen])
 
-  if (!store.sidebarOpen) return null
-
   const pageCount = Math.max(1, Math.ceil(store.sessionsTotal / store.sessionsLimit))
   const currentPage = Math.floor(store.sessionsOffset / store.sessionsLimit) + 1
+  const groups = useMemo(() => {
+    const result: Array<{ key: string; title: string; path?: string; workspaceId?: string; source: SessionSource; sessions: typeof store.sessions }> = []
+    const byKey = new Map<string, (typeof result)[number]>()
+    for (const session of store.sessions) {
+      const key = session.workspaceId ?? `${session.source}:ungrouped`
+      let group = byKey.get(key)
+      if (!group) {
+        group = {
+          key,
+          title: session.workspaceTitle ?? (session.source === 'dsh-web' ? 'DSH Web · 未分组' : '其他会话'),
+          ...(session.workspacePath ? { path: session.workspacePath } : {}),
+          ...(session.source === 'desktop' && session.workspaceId ? { workspaceId: session.workspaceId } : {}),
+          source: session.source,
+          sessions: [],
+        }
+        byKey.set(key, group)
+        result.push(group)
+      }
+      group.sessions.push(session)
+    }
+    return result
+  }, [store.sessions])
+
+  if (!store.sidebarOpen) return null
 
   return (
     <aside className="session-sidebar" aria-label="会话导航">
@@ -82,28 +104,44 @@ export function SessionSidebar() {
         {!store.sessionsLoading && !store.sessionsError && store.sessions.length === 0 ? (
           <div className="sidebar-empty">没有匹配的会话</div>
         ) : null}
-        {store.sessions.map((session) => {
-          const isPreview = store.preview?.sessionId === session.sessionId && session.source === 'dsh-web'
-          const isCurrent = store.preview === null && session.sessionId === store.sessionId && session.source === 'desktop'
-          return (
-            <button
-              type="button"
-              key={`${session.source}:${session.sessionId}`}
-              className={`sidebar-item${isCurrent || isPreview ? ' current' : ''}`}
-              onClick={() => store.openSession(session)}
-            >
-              <span className="session-source-icon" data-source={session.source} aria-hidden="true">
-                {session.source === 'dsh-web' ? 'W' : 'D'}
-              </span>
-              <span className="session-copy">
-                <span className="sidebar-item-title">{session.title ?? `会话 ${session.sessionId.slice(0, 8)}`}</span>
-                <span className="sidebar-item-meta">{session.cwd ?? session.sessionId}</span>
-              </span>
-              <span className="session-time">{formatDate(session.createdAt)}</span>
-              {(isCurrent || isPreview) ? <span className="active-dot" /> : null}
-            </button>
-          )
-        })}
+        {groups.map((group) => (
+          <section className="workspace-group" key={group.key}>
+            <header className="workspace-group-head" title={group.path}>
+              <span>⌂</span><strong>{group.title}</strong><small>{group.sessions.length}</small>
+              {group.workspaceId ? <button type="button" title="重命名工作区" onClick={() => {
+                const title = window.prompt('工作区名称', group.title)
+                if (title?.trim()) store.renameWorkspace(group.workspaceId!, title)
+              }}>✎</button> : null}
+            </header>
+            {group.sessions.map((session) => {
+              const isPreview = store.preview?.sessionId === session.sessionId && session.source === 'dsh-web'
+              const isCurrent = store.preview === null && session.sessionId === store.sessionId && session.source === 'desktop'
+              return (
+                <div className={`sidebar-item-row${isCurrent || isPreview ? ' current' : ''}`} key={`${session.source}:${session.sessionId}`}>
+                  <button type="button" className={`sidebar-item${isCurrent || isPreview ? ' current' : ''}`} onClick={() => store.openSession(session)}>
+                    <span className="session-source-icon" data-source={session.source} aria-hidden="true">{session.source === 'dsh-web' ? 'W' : 'D'}</span>
+                    <span className="session-copy">
+                      <span className="sidebar-item-title">{session.title ?? `会话 ${session.sessionId.slice(0, 8)}`}</span>
+                      <span className="sidebar-item-meta">{session.agentPreset ? `${session.agentPreset} · ` : ''}{formatDate(session.createdAt)}</span>
+                    </span>
+                    {(isCurrent || isPreview) ? <span className="active-dot" /> : null}
+                  </button>
+                  {session.source === 'desktop' ? (
+                    <div className="session-row-actions">
+                      <button type="button" title="重命名会话" onClick={() => {
+                        const title = window.prompt('会话名称', session.title ?? '')
+                        if (title?.trim()) store.renameSession(session.sessionId, title)
+                      }}>✎</button>
+                      <button type="button" className="danger" title="删除（安全归档）" onClick={() => {
+                        if (window.confirm(`删除会话“${session.title ?? session.sessionId.slice(0, 8)}”？\n\n会话日志不会物理删除，而会安全归档。`)) store.archiveSession(session.sessionId)
+                      }}>×</button>
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </section>
+        ))}
       </div>
 
       <div className="sidebar-pager">

@@ -13,10 +13,12 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 
 process.env.DEEPSEEK_API_KEY ??= 'sk-fake-e2e-000000'
-process.env.DSH_CC_SESSION_ROOT ??= path.join(tmpdir(), 'dsh-e2e-probe.sqlite')
+const dshHome = mkdtempSync(path.join(tmpdir(), 'dsh-e2e-probe-'))
+process.env.DSH_HOME = dshHome
+process.env.DSH_CC_SESSION_ROOT = path.join(dshHome, 'sessions.sqlite')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(here, '..')

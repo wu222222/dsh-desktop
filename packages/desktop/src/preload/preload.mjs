@@ -35,6 +35,15 @@ contextBridge.exposeInMainWorld('dshcc', {
   previewSession(requestId, sessionId) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'session/preview', requestId, sessionId })
   },
+  renameSession(requestId, sessionId, title) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'session/rename', requestId, sessionId, title })
+  },
+  archiveSession(requestId, sessionId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'session/archive', requestId, sessionId })
+  },
+  renameWorkspace(requestId, workspaceId, title) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'workspace/rename', requestId, workspaceId, title })
+  },
   listProviders(requestId) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'providers/list', requestId })
   },
@@ -43,6 +52,35 @@ contextBridge.exposeInMainWorld('dshcc', {
   },
   selectModel(requestId, provider, model) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'model/select', requestId, provider, model })
+  },
+  listAgentPresets(requestId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'agent-presets/list', requestId })
+  },
+  selectAgentPreset(requestId, agentPreset) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'agent-presets/select', requestId, agentPreset })
+  },
+  listPlugins(requestId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'plugins/list', requestId })
+  },
+  savePlugin(requestId, entry) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'plugins/save', requestId, ...entry })
+  },
+  togglePlugin(requestId, entryId, enabled) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'plugins/toggle', requestId, entryId, enabled })
+  },
+  removePlugin(requestId, entryId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'plugins/remove', requestId, entryId })
+  },
+  listMessageFeedback(requestId, sessionId) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'message-feedback/list', requestId, sessionId })
+  },
+  putMessageFeedback(requestId, sessionId, messageId, rating, note, ifVersion) {
+    ipcRenderer.send('dsh-cc:ui', {
+      v: 1, type: 'message-feedback/put', requestId, sessionId, messageId, rating, note, ifVersion,
+    })
+  },
+  deleteMessageFeedback(requestId, sessionId, messageId, ifVersion) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'message-feedback/delete', requestId, sessionId, messageId, ifVersion })
   },
   readAttachment(requestId, attachment) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'attachment/read', requestId, attachment })

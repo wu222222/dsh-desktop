@@ -8,6 +8,9 @@ import { LockNotice } from './components/LockNotice'
 import { HelpPanel } from './components/HelpPanel'
 import { SessionSidebar } from './components/SessionSidebar'
 import { ProviderPanel } from './components/ProviderPanel'
+import { AgentPresetPanel } from './components/AgentPresetPanel'
+import { PluginPanel } from './components/PluginPanel'
+import { TrajectoryPanel } from './components/TrajectoryPanel'
 
 export function App() {
   useSyncExternalStore(store.subscribe, store.getVersion)
@@ -23,8 +26,11 @@ export function App() {
           <HelpPanel />
         </div>
         <ProviderPanel />
+        <AgentPresetPanel />
+        <PluginPanel />
         <Composer />
       </section>
+      <TrajectoryPanel />
     </div>
   )
 }

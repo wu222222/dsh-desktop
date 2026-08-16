@@ -123,6 +123,8 @@ export interface TranscriptRow {
   id: number
   kind: TranscriptRowKind
   text: string
+  /** Stable finalized assistant-message identity for durable feedback. */
+  messageId?: string
   /** Durable image references loaded lazily through the Host attachment store. */
   images?: ImageAttachmentWire[]
   /** Successful files created/modified in the row's completed turn. */
@@ -457,9 +459,10 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
 
     case 'assistant/message': {
       // Authoritative settled text overwrites the streamed accumulation.
-      const message = data.message as { content?: unknown } | undefined
+      const message = data.message as { id?: unknown; content?: unknown } | undefined
       const row = ensureStreaming(state, seq)
       row.time = time
+      if (typeof message?.id === 'string') row.messageId = message.id
       const text = textOf(message?.content)
       if (text !== '') row.text = text
       const images = imagesOf(message?.content)

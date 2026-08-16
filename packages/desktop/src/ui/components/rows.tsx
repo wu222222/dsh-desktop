@@ -44,12 +44,36 @@ export function RowView({ row }: { row: TranscriptRow }) {
 function AssistantRow({ row }: { row: TranscriptRow }) {
   // Memo on the text so settled rows skip re-parsing during unrelated bumps.
   const html = useMemo(() => renderMarkdown(row.text), [row.text])
+  const feedback = row.messageId ? store.messageFeedback.get(row.messageId) : undefined
   return (
     <div className="row assistant">
       {row.images ? <MessageImages images={row.images} align="start" /> : null}
       <div className="md" dangerouslySetInnerHTML={{ __html: html }} />
       {row.streaming ? <span className="caret" /> : null}
       {row.deliverables?.length ? <ProducedFiles paths={row.deliverables} /> : null}
+      {!row.streaming && row.messageId && store.preview === null ? (
+        <div className="message-feedback-actions" title={feedback?.note}>
+          <button
+            type="button"
+            className={feedback?.rating === 'positive' ? 'selected' : ''}
+            title={feedback?.rating === 'positive' ? '撤销好评' : '这条回复有帮助'}
+            onClick={() => store.rateMessage(row.messageId!, 'positive')}
+          >↑</button>
+          <button
+            type="button"
+            className={feedback?.rating === 'negative' ? 'selected negative' : ''}
+            title={feedback?.rating === 'negative' ? '撤销改进意见' : '记录改进意见（可附备注）'}
+            onClick={() => {
+              if (feedback?.rating === 'negative') {
+                store.rateMessage(row.messageId!, 'negative')
+                return
+              }
+              const note = window.prompt('可选：说明这条回复哪里需要改进', feedback?.note ?? '')
+              if (note !== null) store.rateMessage(row.messageId!, 'negative', note.trim() || undefined)
+            }}
+          >↓</button>
+        </div>
+      ) : null}
     </div>
   )
 }

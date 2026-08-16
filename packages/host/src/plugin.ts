@@ -15,7 +15,7 @@ import SessionService, { SessionId, type SessionEvent } from '@deepseek-ai/dsh-s
 import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, MessageId } from '@deepseek-ai/dsh-llm'
 import { AttachmentId, type ImageAttachmentRef, type ImageMediaType, type SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
@@ -25,6 +25,11 @@ import type {} from '@deepseek-ai/dsh-permission-presets'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-subagent'
+import { resolveSessionPreset } from '@deepseek-ai/dsh-agent-presets'
+import type {} from '@deepseek-ai/dsh-agent-presets/types'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-session-title'
+import type { MessageFeedbackFailure, MessageFeedbackVersion } from '@deepseek-ai/dsh-message-feedback'
 import {
   COMMAND_SPECS,
   coalesceReplayedEvents,
@@ -37,15 +42,29 @@ import {
   type ProviderDraftWire,
   type ProviderListItemWire,
   type SessionEventWire,
+  type AgentPresetWire,
+  type MessageFeedbackWire,
+  type PluginInventoryWire,
   type ToolPresentationWire,
 } from '@dsh-cc/core'
 import { getBridge } from './bridge-slot.js'
 import { QuestionBridge } from './questions.js'
 import { findRewindBoundary } from './rewind.js'
 import { SessionLockManager, type SessionLockHandle, type SessionLockOwner } from './session-lock.js'
+import {
+  readManagedPlugins,
+  managedPluginRuntimeId,
+  writeManagedPlugins,
+  validateManagedPlugin,
+  type ManagedPluginEntry,
+} from './plugin-manifest.js'
 
 export const name = 'cc-desktop-host'
-export const inject = ['agents', 'llm', 'sessionQuery', 'settings', 'credentials', 'commands', 'attachments', 'tools', 'jobs', 'subagents']
+export const inject = [
+  'agents', 'llm', 'sessionQuery', 'settings', 'credentials', 'commands',
+  'attachments', 'tools', 'jobs', 'subagents', 'agentPresets',
+  'workspaceRegistry', 'sessionTitle', 'messageFeedback',
+]
 
 const TOOL_CARDS = new Set(['generic', 'terminal', 'diff', 'search', 'read', 'web'])
 const TOOL_KINDS = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'fetch', 'other'])
@@ -276,6 +295,62 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     void emitSubagents()
   }
 
+  const emitAgentPresets = async (): Promise<void> => {
+    const agent = currentAgent
+    const sessionId = currentSessionId
+    if (agent === undefined || sessionId === undefined) return
+    try {
+      const current = resolveSessionPreset(agent.session) ?? ctx.agentPresets.defaultId
+      const items: AgentPresetWire[] = (await ctx.agentPresets.list()).map((preset) => ({
+        id: preset.id,
+        name: preset.name ?? preset.id,
+        ...(preset.description !== undefined ? { description: preset.description } : {}),
+        trust: preset.trust,
+        isDefault: preset.id === ctx.agentPresets.defaultId,
+        ...(preset.broken !== undefined ? { broken: preset.broken } : {}),
+      }))
+      bridge.emit({
+        v: 1,
+        type: 'agent-presets/listed',
+        sessionId,
+        current,
+        blank: !agent.session.events.some((event) => event.type === 'turn/start'),
+        items,
+      })
+    } catch (error) {
+      bridge.emit({ v: 1, type: 'agent-presets/error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  const feedbackFailureMessage = (error: MessageFeedbackFailure): string => {
+    switch (error.code) {
+      case 'session-not-found': return '会话尚未持久化或已不存在'
+      case 'target-not-found': return '目标不是可评价的已完成助手消息'
+      case 'version-conflict': return '评价已在别处更新，请重试'
+      case 'note-blank': return '评价备注不能只包含空白字符'
+      case 'note-too-large': return `评价备注过长（${error.actualBytes}/${error.maxBytes} bytes）`
+    }
+  }
+
+  const emitMessageFeedback = async (sessionId = currentSessionId): Promise<void> => {
+    if (sessionId === undefined) return
+    try {
+      const result = await ctx.messageFeedback.list({ sessionId: SessionId(sessionId) })
+      if (!result.ok) throw new Error(feedbackFailureMessage(result.error))
+      const items: MessageFeedbackWire[] = result.value.items.map((item) => ({
+        messageId: String(item.messageId),
+        rating: item.rating,
+        ...(item.note !== undefined ? { note: item.note } : {}),
+        version: String(item.version),
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+      }))
+      bridge.emit({ v: 1, type: 'message-feedback/listed', sessionId, items })
+    } catch (error) {
+      ctx.logger.warn(`cc-desktop: message feedback list failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh-cc-desktop')
   const locks = new SessionLockManager({
     dshHome,
@@ -403,6 +478,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }), 'cc-desktop: jobs mirror')
   ctx.on('subagent/start', () => { void emitSubagents() })
   ctx.on('subagent/end', () => { void emitSubagents() })
+  ctx.on('agent-preset/selected', (sessionId) => {
+    if (String(sessionId) === currentSessionId) void emitAgentPresets()
+  })
   ctx.on('agent/status', ({ agent: subject, status }: { agent: Agent; status: string }) => {
     if (currentAgent === undefined || subject !== currentAgent || currentSessionId === undefined) return
     bridge.emit({ v: 1, type: 'agent/status', sessionId: currentSessionId, status })
@@ -495,11 +573,46 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
     emitHarnessControls()
     emitHarnessActivity()
+    void emitAgentPresets()
+    void emitMessageFeedback(next.sessionId)
+  }
+
+  const compositionFor = async (requested?: string): Promise<{
+    agentPreset: string
+    setup: (agentCtx: Context) => Promise<void>
+  }> => {
+    const resolved = await ctx.agentPresets.resolve(requested)
+    return {
+      agentPreset: resolved.id,
+      setup: async (agentCtx) => {
+        await ctx.agentPresets.mount(agentCtx, resolved.id)
+      },
+    }
+  }
+
+  const compositionForStored = async (sessionId: string): Promise<{
+    agentPreset: string
+    setup: (agentCtx: Context) => Promise<void>
+  }> => {
+    const snapshot = await ctx.sessionQuery.readSession(SessionId(sessionId))
+    const selected = resolveSessionPreset({
+      header: snapshot.session,
+      events: snapshot.events,
+    })
+    return compositionFor(selected)
+  }
+
+  const attachWorkspaceMembership = async (cwd: string, sessionId: string): Promise<void> => {
+    const workspace = await ctx.workspaceRegistry.resolveByPath(cwd) ?? await ctx.workspaceRegistry.create(cwd)
+    await workspace.attachSession(SessionId(sessionId))
   }
 
   /** Create a fresh session under a newly acquired lock. The caller keeps
    * the current session untouched until switchTo() succeeds. */
-  const createFreshSession = async (cwd = currentCwd ?? defaultCwd): Promise<{
+  const createFreshSession = async (
+    cwd = currentCwd ?? defaultCwd,
+    requestedPreset?: string,
+  ): Promise<{
     agent: Agent
     handle: AgentHandle
     lock: SessionLockHandle
@@ -510,12 +623,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }> => {
     const provider = modelSelection.current?.provider ?? 'deepseek-official'
     const model = modelSelection.current?.model ?? 'deepseek-v4-flash'
+    const composition = await compositionFor(requestedPreset)
     for (let attempt = 0; attempt < 5; attempt++) {
       const sessionId = SessionId(randomUUID())
       const acquired = locks.acquire(sessionId)
       if (!acquired.ok) continue
+      let created: AgentHandle | undefined
       try {
-        const created = await ctx.agents.create({ sessionId, meta: { cwd }, agentOptions: { provider, model } })
+        created = await ctx.agents.create({
+          sessionId,
+          meta: { cwd, agentPreset: composition.agentPreset },
+          agentOptions: { provider, model },
+          setup: composition.setup,
+        })
+        await attachWorkspaceMembership(cwd, sessionId)
         return {
           agent: created.agent,
           handle: created,
@@ -527,6 +648,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
       } catch (error) {
         acquired.handle.release()
+        if (created !== undefined) {
+          try { await created.dispose() } catch { /* host teardown remains the fallback */ }
+        }
         if (attempt === 4) {
           const message = error instanceof Error ? error.message : String(error)
           throw new Error(`cc-desktop: failed to create agent (${provider}/${model}): ${message}`)
@@ -571,7 +695,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             resumed = true
           } else {
             try {
-              const resumedAgent = await ctx.agents.resume({ resumeSessionId: resumeId, agentOptions })
+              const composition = await compositionForStored(sessionId)
+              const resumedAgent = await ctx.agents.resume({
+                resumeSessionId: resumeId,
+                agentOptions,
+                setup: composition.setup,
+              })
               agent = resumedAgent.agent
               handle = resumedAgent
               resumed = true
@@ -616,6 +745,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         bridge.emit({ v: 1, type: 'model/changed', sessionId, provider, model })
         emitHarnessControls()
         emitHarnessActivity()
+        void emitAgentPresets()
+        void emitMessageFeedback(sessionId)
         return true
       } catch (error) {
         releaseLock()
@@ -747,9 +878,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             }
             const provider = modelSelection.current?.provider ?? 'deepseek-official'
             const model = modelSelection.current?.model ?? 'deepseek-v4-flash'
+            const composition = await compositionForStored(targetId)
             const resumed = await ctx.agents.resume({
               resumeSessionId: resumeId,
               agentOptions: { provider, model },
+              setup: composition.setup,
             })
             await switchTo({
               agent: resumed.agent,
@@ -894,7 +1027,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           //    and keep the original session untouched.
           const provider = modelSelection.current?.provider ?? 'deepseek-official'
           const model = modelSelection.current?.model ?? 'deepseek-v4-flash'
-          let created: AgentHandle
+          const composition = await compositionFor(resolveSessionPreset(currentAgent.session))
+          let created: AgentHandle | undefined
           try {
             created = await ctx.agents.create({
               sessionId: branchId,
@@ -902,12 +1036,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
                 cwd: currentCwd ?? defaultCwd,
                 parentSession: SessionId(originalId),
                 seedLength: boundary.seed.length,
+                agentPreset: composition.agentPreset,
               },
               seed: boundary.seed as unknown as readonly SessionEvent[],
               agentOptions: { provider, model },
+              setup: composition.setup,
             })
+            await attachWorkspaceMembership(created.agent.session.header.cwd ?? currentCwd ?? defaultCwd, branchId)
           } catch (error) {
             acquired.handle.release()
+            if (created !== undefined) {
+              try { await created.dispose() } catch { /* host teardown remains the fallback */ }
+            }
             const message = error instanceof Error ? error.message : String(error)
             emitCommandResult(
               requestId,
@@ -922,6 +1062,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           //    released (switchTo contract). On failure, dispose the temp
           //    agent and release the new lock; the original stays attached.
           try {
+            if (created === undefined) throw new Error('fork agent was not created')
             await switchTo({
               agent: created.agent,
               handle: created,
@@ -936,7 +1077,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             acquired.handle.release()
             let cleanupNote = '官方 dispose 会移除临时 Agent 的会话记录'
             try {
-              await created.dispose()
+              await created?.dispose()
             } catch {
               cleanupNote = '临时 Agent 清理失败，可能需要租约过期后手动处理'
             }
@@ -987,10 +1128,32 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         source: 'desktop' | 'dsh-web'
         live: boolean
         persisted: boolean
+        workspaceId?: string
+        workspaceTitle?: string
+        workspacePath?: string
+        agentPreset?: string
       }> = []
+      let officialWorkspaces = ctx.workspaceRegistry.list()
+      const archived = new Set(ctx.workspaceRegistry.archivedSessionIds.map(String))
+      const workspaceBySession = new Map<string, (typeof officialWorkspaces)[number]>()
+      for (const workspace of officialWorkspaces) {
+        for (const sessionId of workspace.sessionIds) workspaceBySession.set(String(sessionId), workspace)
+      }
 
       if (source !== 'dsh-web') {
-        const all = await ctx.sessionQuery.listSessions()
+        const all = (await ctx.sessionQuery.listSessions()).filter((record) => !archived.has(String(record.header.id)))
+        // One-time lazy migration for sessions created before workspace support:
+        // group them by the official registry's canonical-path identity without
+        // touching their immutable SessionHeader or event log.
+        for (const record of all) {
+          const sessionId = String(record.header.id)
+          if (workspaceBySession.has(sessionId) || record.header.cwd === undefined) continue
+          const workspace = await ctx.workspaceRegistry.resolveByPath(record.header.cwd) ??
+            await ctx.workspaceRegistry.create(record.header.cwd)
+          await workspace.attachSession(record.header.id)
+          workspaceBySession.set(sessionId, workspace)
+        }
+        officialWorkspaces = ctx.workspaceRegistry.list()
         const metadataMatches = needle === '' ? all : all.filter((record) => {
           const id = String(record.header.id)
           const cwd = record.header.cwd
@@ -1017,6 +1180,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         for (const record of desktopMatches) {
           const sessionId = String(record.header.id)
           const title = titleBySession.get(sessionId)
+          const workspace = workspaceBySession.get(sessionId)
           candidates.push({
             sessionId,
             createdAt: record.header.createdAt,
@@ -1028,6 +1192,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             source: 'desktop',
             live: record.live,
             persisted: record.persisted,
+            ...(workspace !== undefined ? {
+              workspaceId: String(workspace.id),
+              workspaceTitle: workspace.title,
+              workspacePath: workspace.path,
+            } : {}),
+            ...(record.header.agentPreset !== undefined ? { agentPreset: record.header.agentPreset } : {}),
           })
         }
       }
@@ -1048,6 +1218,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             source: 'dsh-web',
             live: false,
             persisted: true,
+            ...(cwd !== undefined ? {
+              workspaceId: `dsh-web:${cwd.toLowerCase()}`,
+              workspaceTitle: cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd,
+              workspacePath: cwd,
+            } : {}),
           })
         }
       }
@@ -1062,6 +1237,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         type: 'sessions/listed',
         requestId,
         items,
+        workspaces: officialWorkspaces.map((workspace) => ({
+          id: String(workspace.id),
+          title: workspace.title,
+          path: workspace.path,
+          sessionIds: workspace.sessionIds.map(String),
+        })),
         total,
         offset: safeOffset,
         limit: safeLimit,
@@ -1114,6 +1295,220 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         '无法读取 DSH Web 会话',
         error instanceof Error ? error.message : String(error),
       )
+    }
+  }
+
+  const renameSession = async (requestId: string, rawSessionId: string, rawTitle: string): Promise<void> => {
+    const sessionId = rawSessionId.trim()
+    const title = rawTitle.trim()
+    if (title === '') {
+      emitCommandResult(requestId, 'session/rename', 'error', '会话名称不能为空')
+      return
+    }
+    let acquired: ReturnType<SessionLockManager['acquire']> | undefined
+    let temporary: AgentHandle | undefined
+    try {
+      if (currentAgent !== undefined && currentSessionId === sessionId) {
+        const accepted = ctx.sessionTitle.rename(currentAgent.session, title)
+        emitCommandResult(requestId, 'session/rename', 'ok', `已重命名为“${accepted.title}”`)
+        return
+      }
+      acquired = locks.acquire(sessionId)
+      if (!acquired.ok) throw new Error(acquired.reason === 'locked'
+        ? `会话正被 PID ${acquired.owner?.pid ?? '未知'} 占用`
+        : acquired.message)
+      const existing = ctx.agents.get(SessionId(sessionId))
+      if (existing !== undefined) throw new Error('会话已由本进程的其他 Agent 打开')
+      const provider = modelSelection.current?.provider ?? 'deepseek-official'
+      const model = modelSelection.current?.model ?? 'deepseek-v4-flash'
+      const composition = await compositionForStored(sessionId)
+      temporary = await ctx.agents.resume({
+        resumeSessionId: SessionId(sessionId),
+        agentOptions: { provider, model },
+        setup: composition.setup,
+      })
+      const accepted = ctx.sessionTitle.rename(temporary.agent.session, title)
+      await temporary.dispose()
+      temporary = undefined
+      emitCommandResult(requestId, 'session/rename', 'ok', `已重命名为“${accepted.title}”`)
+    } catch (error) {
+      emitCommandResult(requestId, 'session/rename', 'error', '重命名失败', error instanceof Error ? error.message : String(error))
+    } finally {
+      if (temporary !== undefined) {
+        try { await temporary.dispose() } catch { /* host teardown remains the fallback */ }
+      }
+      if (acquired?.ok) acquired.handle.release()
+    }
+  }
+
+  const archiveSession = async (requestId: string, rawSessionId: string): Promise<void> => {
+    const sessionId = rawSessionId.trim()
+    let held: SessionLockHandle | undefined
+    try {
+      if (currentSessionId === sessionId && currentAgent !== undefined) {
+        const preset = resolveSessionPreset(currentAgent.session)
+        const fresh = await createFreshSession(currentCwd ?? defaultCwd, preset)
+        await switchTo({ ...fresh, resumed: false })
+      } else {
+        const acquired = locks.acquire(sessionId)
+        if (!acquired.ok) throw new Error(acquired.reason === 'locked'
+          ? `会话正被 PID ${acquired.owner?.pid ?? '未知'} 占用`
+          : acquired.message)
+        held = acquired.handle
+      }
+      await ctx.workspaceRegistry.archiveSession(SessionId(sessionId))
+      emitCommandResult(requestId, 'session/archive', 'ok', '会话已删除（日志安全归档，可通过 Harness 存储恢复）')
+    } catch (error) {
+      emitCommandResult(requestId, 'session/archive', 'error', '删除（归档）失败', error instanceof Error ? error.message : String(error))
+    } finally {
+      held?.release()
+    }
+  }
+
+  const renameWorkspace = async (requestId: string, rawWorkspaceId: string, rawTitle: string): Promise<void> => {
+    try {
+      const workspace = ctx.workspaceRegistry.get(WorkspaceId(rawWorkspaceId))
+      if (workspace === undefined) throw new Error('工作区不存在')
+      const title = rawTitle.trim()
+      if (title === '') throw new Error('工作区名称不能为空')
+      await workspace.setTitle(title)
+      emitCommandResult(requestId, 'workspace/rename', 'ok', `工作区已重命名为“${title}”`)
+    } catch (error) {
+      emitCommandResult(requestId, 'workspace/rename', 'error', '工作区重命名失败', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const selectAgentPreset = async (requestId: string, requested: string): Promise<void> => {
+    const agent = currentAgent
+    if (agent === undefined || currentSessionId === undefined) {
+      emitCommandResult(requestId, 'agent-preset/select', 'error', '当前没有可用会话')
+      return
+    }
+    if (sendBusy || commandBusy) {
+      emitCommandResult(requestId, 'agent-preset/select', 'error', '当前有消息或命令正在处理，请稍候')
+      return
+    }
+    commandBusy = true
+    try {
+      const target = await ctx.agentPresets.resolve(requested)
+      if (target.broken !== undefined) throw new Error(target.broken)
+      const blank = !agent.session.events.some((event) => event.type === 'turn/start')
+      if (blank) {
+        const selected = await ctx.agentPresets.recompose(agent.ctx, target.id)
+        agent.session.append('agent-preset/selected', { agentPreset: selected.id })
+        emitCommandResult(requestId, 'agent-preset/select', 'ok', `已切换为${selected.name ?? selected.id}`)
+      } else {
+        const fresh = await createFreshSession(currentCwd ?? defaultCwd, target.id)
+        await switchTo({ ...fresh, resumed: false })
+        emitCommandResult(requestId, 'agent-preset/select', 'ok', `已用${target.name ?? target.id}创建新会话；原会话保持不变`)
+      }
+      await emitAgentPresets()
+    } catch (error) {
+      emitCommandResult(requestId, 'agent-preset/select', 'error', 'Agent 模式切换失败', error instanceof Error ? error.message : String(error))
+    } finally {
+      commandBusy = false
+    }
+  }
+
+  const pluginPhases = ['pending', 'loading', 'active', 'failed', 'unloading'] as const
+  const listPlugins = (requestId: string): void => {
+    try {
+      const managed = new Map(readManagedPlugins(dshHome).map((entry) => [managedPluginRuntimeId(entry.id), entry]))
+      const loader = (ctx as Context & { loader?: { entries(): Iterable<any> } }).loader
+      const items: PluginInventoryWire[] = []
+      for (const entry of loader?.entries() ?? []) {
+        if (entry.options?.group) continue
+        const own = managed.get(String(entry.id))
+        const rawState = entry.fiber?.state
+        const state = typeof rawState === 'number' && rawState >= 0 && rawState < pluginPhases.length
+          ? pluginPhases[rawState as 0 | 1 | 2 | 3 | 4]
+          : null
+        items.push({
+          entryId: own?.id ?? String(entry.id),
+          moduleName: String(entry.options?.name ?? ''),
+          enabled: !entry.disabled,
+          fiberPhase: state,
+          managed: own !== undefined,
+          ...(own?.config !== undefined ? { config: own.config } : {}),
+        })
+        managed.delete(String(entry.id))
+      }
+      for (const entry of managed.values()) items.push({
+        entryId: entry.id,
+        moduleName: entry.moduleName,
+        enabled: entry.enabled,
+        fiberPhase: null,
+        managed: true,
+        restartRequired: true,
+        ...(entry.config !== undefined ? { config: entry.config } : {}),
+      })
+      bridge.emit({ v: 1, type: 'plugins/listed', requestId, items })
+    } catch (error) {
+      bridge.emit({ v: 1, type: 'plugins/error', requestId, message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  const mutatePluginManifest = (
+    requestId: string,
+    operation: (entries: ManagedPluginEntry[]) => ManagedPluginEntry[],
+    message: string,
+  ): void => {
+    try {
+      writeManagedPlugins(dshHome, operation(readManagedPlugins(dshHome)))
+      bridge.emit({ v: 1, type: 'plugins/mutation-result', requestId, status: 'ok', message: `${message}，重启 Desktop 后生效` })
+      listPlugins(requestId)
+    } catch (error) {
+      bridge.emit({ v: 1, type: 'plugins/mutation-result', requestId, status: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  const putMessageFeedback = async (
+    requestId: string,
+    sessionId: string,
+    messageId: string,
+    rating: 'positive' | 'negative',
+    note: string | undefined,
+    ifVersion: string | null,
+  ): Promise<void> => {
+    try {
+      const result = await ctx.messageFeedback.put({
+        sessionId: SessionId(sessionId),
+        messageId: MessageId(messageId),
+        rating,
+        ...(note !== undefined ? { note } : {}),
+        ifVersion: ifVersion as MessageFeedbackVersion | null,
+      })
+      if (!result.ok) {
+        bridge.emit({ v: 1, type: 'message-feedback/mutation-result', requestId, status: 'error', message: feedbackFailureMessage(result.error) })
+        return
+      }
+      bridge.emit({ v: 1, type: 'message-feedback/mutation-result', requestId, status: 'ok', message: rating === 'positive' ? '已记录好评' : '已记录改进意见' })
+      await emitMessageFeedback(sessionId)
+    } catch (error) {
+      bridge.emit({ v: 1, type: 'message-feedback/mutation-result', requestId, status: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  const deleteMessageFeedback = async (
+    requestId: string,
+    sessionId: string,
+    messageId: string,
+    ifVersion: string,
+  ): Promise<void> => {
+    try {
+      const result = await ctx.messageFeedback.delete({
+        sessionId: SessionId(sessionId),
+        messageId: MessageId(messageId),
+        ifVersion: ifVersion as MessageFeedbackVersion,
+      })
+      if (!result.ok) {
+        bridge.emit({ v: 1, type: 'message-feedback/mutation-result', requestId, status: 'error', message: feedbackFailureMessage(result.error) })
+        return
+      }
+      bridge.emit({ v: 1, type: 'message-feedback/mutation-result', requestId, status: 'ok', message: '已撤销评价' })
+      await emitMessageFeedback(sessionId)
+    } catch (error) {
+      bridge.emit({ v: 1, type: 'message-feedback/mutation-result', requestId, status: 'error', message: error instanceof Error ? error.message : String(error) })
     }
   }
 
@@ -1409,6 +1804,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       case 'session/preview':
         void previewWebSession(command.requestId, command.sessionId)
         break
+      case 'session/rename':
+        void renameSession(command.requestId, command.sessionId, command.title)
+        break
+      case 'session/archive':
+        void archiveSession(command.requestId, command.sessionId)
+        break
+      case 'workspace/rename':
+        void renameWorkspace(command.requestId, command.workspaceId, command.title)
+        break
       case 'providers/list':
         void listProviders(command.requestId)
         break
@@ -1417,6 +1821,63 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         break
       case 'model/select':
         void selectModel(command.requestId, command.provider, command.model)
+        break
+      case 'agent-presets/list':
+        void emitAgentPresets()
+        break
+      case 'agent-presets/select':
+        void selectAgentPreset(command.requestId, command.agentPreset)
+        break
+      case 'plugins/list':
+        listPlugins(command.requestId)
+        break
+      case 'plugins/save':
+        mutatePluginManifest(command.requestId, (entries) => {
+          const next = validateManagedPlugin({
+            id: command.entryId,
+            moduleName: command.moduleName,
+            enabled: command.enabled,
+            ...(command.config !== undefined ? { config: command.config } : {}),
+          })
+          const current = entries.findIndex((entry) => entry.id === next.id)
+          const loader = (ctx as Context & { loader?: { entries(): Iterable<any> } }).loader
+          if (current < 0 && [...loader?.entries() ?? []].some((entry) => String(entry.id) === next.id)) {
+            throw new Error('该 ID 属于 Harness 内置/profile 插件，Desktop 不会覆盖它')
+          }
+          if (current < 0) entries.push(next)
+          else entries[current] = next
+          return entries
+        }, '插件清单已保存')
+        break
+      case 'plugins/toggle':
+        mutatePluginManifest(command.requestId, (entries) => {
+          const entry = entries.find((candidate) => candidate.id === command.entryId)
+          if (entry === undefined) throw new Error('只能启停由 Desktop 管理的外部插件')
+          entry.enabled = command.enabled
+          return entries
+        }, command.enabled ? '插件已启用' : '插件已停用')
+        break
+      case 'plugins/remove':
+        mutatePluginManifest(command.requestId, (entries) => {
+          if (!entries.some((entry) => entry.id === command.entryId)) throw new Error('只能移除由 Desktop 管理的外部插件')
+          return entries.filter((entry) => entry.id !== command.entryId)
+        }, '插件已从 Desktop 清单移除（不会删除插件源码）')
+        break
+      case 'message-feedback/list':
+        void emitMessageFeedback(command.sessionId)
+        break
+      case 'message-feedback/put':
+        void putMessageFeedback(
+          command.requestId,
+          command.sessionId,
+          command.messageId,
+          command.rating,
+          command.note,
+          command.ifVersion,
+        )
+        break
+      case 'message-feedback/delete':
+        void deleteMessageFeedback(command.requestId, command.sessionId, command.messageId, command.ifVersion)
         break
       case 'attachment/read':
         void readAttachment(command.requestId, command.attachment)

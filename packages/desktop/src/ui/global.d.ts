@@ -22,12 +22,24 @@ declare global {
       listSessions(requestId: string, offset: number, limit: number, query: string, source?: 'all' | 'desktop' | 'dsh-web'): void
       /** Read-only preview of an official DSH Web JSONL session. */
       previewSession(requestId: string, sessionId: string): void
+      renameSession(requestId: string, sessionId: string, title: string): void
+      archiveSession(requestId: string, sessionId: string): void
+      renameWorkspace(requestId: string, workspaceId: string, title: string): void
       /** List active/configurable model provider routes (never credential values). */
       listProviders(requestId: string): void
       /** Add an official llm-pi-ai provider profile; apiKey is write-only. */
       addProvider(requestId: string, draft: import('@dsh-cc/core').ProviderDraftWire): void
       /** Select an active provider/model for the next Agent request. */
       selectModel(requestId: string, provider: string, model: string): void
+      listAgentPresets(requestId: string): void
+      selectAgentPreset(requestId: string, agentPreset: string): void
+      listPlugins(requestId: string): void
+      savePlugin(requestId: string, entry: { entryId: string; moduleName: string; enabled: boolean; config?: unknown }): void
+      togglePlugin(requestId: string, entryId: string, enabled: boolean): void
+      removePlugin(requestId: string, entryId: string): void
+      listMessageFeedback(requestId: string, sessionId: string): void
+      putMessageFeedback(requestId: string, sessionId: string, messageId: string, rating: 'positive' | 'negative', note: string | undefined, ifVersion: string | null): void
+      deleteMessageFeedback(requestId: string, sessionId: string, messageId: string, ifVersion: string): void
       /** Resolve a durable image reference through the official attachment store. */
       readAttachment(requestId: string, attachment: import('@dsh-cc/core').ImageAttachmentWire): void
       /** Open an exact successful tool-produced path through the main-process allowlist. */

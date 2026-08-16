@@ -4,7 +4,8 @@ Claude Code 级 **DeepSeek Harness 桌面客户端**。本仓库是独立 Deskto
 [DeepSeek Harness 官方包](https://github.com/deepseek-ai/deepseek-harness)，不修改或打包任何第三方 TUI 仓库。
 
 > 状态：核心桌面链路、问卷、会话锁、命令、回溯、指标、托盘、统一会话导航、多服务商模型、
-> 官方工作上下文、图片附件、交付文件与 Agent/Workflow 活动视图均已接通。
+> 官方工作上下文、图片附件、交付文件、Agent/Workflow 活动视图、工作区会话管理、
+> 四种 Agent 模式、插件清单、事件轨迹与逐消息反馈均已接通。
 > 定位与完整路线图见本仓库 `docs/desktop-plan.md`。
 > 与官方 Web 的逐项差距及取舍见 `docs/harness-parity.md`。
 > 差异化：不做官方 Web UI 的壳 —— 目标是全生态唯一的 CC 级交互桌面端。
@@ -20,7 +21,8 @@ Electron App
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
                        思考折叠、工具卡片、问卷面板、锁占用提示、统一会话导航、
                        DSH Web 只读预览、轻量模型选择、官方命令/Goal/Plan/Permission/Todo、
-                       图片附件、交付文件、Jobs/Subagents/Workflow、上下文/TPS
+                       图片附件、交付文件、Jobs/Subagents/Workflow、上下文/TPS、
+                       Agent 模式、插件管理、事件轨迹、逐消息反馈
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer + 命令注册表（唯一真源）
@@ -72,8 +74,23 @@ SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期�
 | `/model [modelId]` | 无参数列出模型；带参数走官方 `installModelSelection()`，下一请求生效，不改历史 |
 | `/rewind <seq>` | 只允许已闭合回合锚点；用户消息截止到其之前最近的 `turn/end`，用官方 fork seed 创建新分支，原会话永不删除/截断 |
 
-**会话历史侧栏**：支持全部 / Desktop / DSH Web 来源筛选、分页和搜索。点击 Desktop
-行复用 `/resume <sessionId>` 原子切换；点击 DSH Web 行进入只读预览，并可一键返回仍在线的 Desktop 会话。
+**会话历史侧栏**：支持全部 / Desktop / DSH Web 来源筛选、分页和搜索，并通过官方
+`dsh-workspace` 按 canonical cwd 分组。Desktop 会话和工作区可重命名；“删除”调用的是官方
+工作区归档语义，日志不会物理抹除。删除当前会话时会先创建、锁定并切换到替代会话，再归档旧会话。
+点击 Desktop 行复用 `/resume <sessionId>` 原子切换；点击 DSH Web 行进入只读预览，并可一键返回仍在线的 Desktop 会话。
+
+**Agent 模式**：输入区可选择官方 `standard`（标准）、`code`（PTC）、`minimal`（极简）、
+`cordis`（创造）四种真实 preset。它们改变的是每个 Agent 的工具、Skills、提示词和工作流组合，
+不是前端标签。空白会话可由官方 roster 原地 recompose；已有回合时会创建新会话，原历史保持不变。
+创造模式需要的 dynamic Cordis runner/inspect 服务挂在 Host 平面，可真实启用自修改工具集。
+
+**插件系统**：设置页读取真实 Cordis Loader inventory。随 Harness/profile 启动的内置条目只读，
+避免 UI 破坏产品组合；外部条目写入 `$DSH_HOME/desktop-plugins.json`，可增删/启停并在下次重启加载。
+Desktop 不联网下载插件，模块必须已经安装或是明确的本地说明符；移除清单项不会删除源码。
+
+**轨迹与消息反馈**：顶栏 Trajectory 面板可搜索、展开当前会话的原始事件 JSON，DOM 最多保留
+最近 1000 个匹配项。每条已完成助手消息支持好评/改进意见和可选备注，数据写入官方
+`message-feedback` sidecar，以 `messageId + version` 做 CAS，不污染模型会话历史。
 
 **Rewind 原子性**：`/rewind`（或用户消息行的 ↶ 按钮）先锁定新分支 → 官方
 `ctx.agents.create({ seed, meta: { parentSession, seedLength } })` → 安装
@@ -137,6 +154,8 @@ npm run probe:native-session-state # 无窗口：原生打开白名单 + 会话 
 npm run probe:workflow-reducer # 无窗口：Workflow run/phase/member 持久化重建
 npm run probe:session-sidebar-host # 无窗口：会话列表分页/搜索 + 锁冲突下切换保持当前
 npm run probe:session-sidebar-ui   # 无窗口：侧栏渲染 + 行点击复用 /resume
+npm run probe:harness-parity-host  # 无窗口：工作区/归档/四模式/创造模式/插件/消息反馈
+npm run probe:harness-parity-ui    # 无窗口：分组动作 + 模式/插件/轨迹/逐消息反馈 UI
 npm run probe:web-provider-host    # 无窗口：DSH Web 只读预览 + 服务商配置/模型切换
 npm run probe:rewind-boundary     # 无窗口：闭合回合边界计算（无 API）
 npm run probe:rewind-host         # 无窗口：fork 分支 + 原会话不变 + 锁流转

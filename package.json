@@ -34,6 +34,8 @@
     "probe:workflow-reducer": "npm run build && node scripts/probe-workflow-reducer.mjs",
     "probe:session-sidebar-host": "npm run build && electron scripts/probe-session-sidebar-host.mjs",
     "probe:session-sidebar-ui": "npm run ui:build && electron scripts/probe-session-sidebar-ui.mjs",
+    "probe:harness-parity-host": "npm run build && electron --disable-gpu --disable-gpu-compositing --in-process-gpu scripts/probe-harness-parity-host.mjs",
+    "probe:harness-parity-ui": "npm run ui:build && electron --disable-gpu --disable-gpu-compositing --in-process-gpu scripts/probe-harness-parity-ui.mjs",
     "probe:web-provider-host": "npm run build && electron scripts/probe-web-provider-host.mjs",
     "probe:rewind-boundary": "node scripts/probe-rewind-boundary.mjs",
     "probe:rewind-host": "npm run build && electron scripts/probe-rewind-host.mjs",

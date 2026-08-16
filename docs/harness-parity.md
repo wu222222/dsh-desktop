@@ -6,9 +6,9 @@
 
 ## 结论
 
-Desktop 已覆盖日常编码主链路，并在本轮补齐了官方命令/工作上下文、图片附件、工具展示与交付文件、
-后台任务/子 Agent/Workflow 可视化和会话导出。剩余差距主要是深度诊断视图、每条消息反馈、工作区切换及
-插件/预设管理；Web 的 HTTP/LAN/浏览器下载设施不是 Desktop 产品缺陷，不应机械移植。
+Desktop 已覆盖日常编码主链路，并补齐官方工作区会话管理、四种 Agent preset、真实 Loader 插件清单、
+外部插件清单、事件轨迹和逐消息反馈。剩余差距集中在 Skills 输入候选、子 Agent 会话下钻、完整 ZIP 导出、
+自定义 preset authoring 与安装发布；Web 的 HTTP/LAN/浏览器下载设施不是 Desktop 产品缺陷，不应机械移植。
 
 ## 能力矩阵
 
@@ -16,6 +16,7 @@ Desktop 已覆盖日常编码主链路，并在本轮补齐了官方命令/工�
 |---|---|---|---|
 | Agent 流式对话、思考、工具调用 | 有 | 有 | 已完成 |
 | 会话持久化、搜索、切换 | JSONL/Zstd | Desktop SQLite + DSH Web 只读预览 | 已完成；双写隔离 |
+| 工作区与会话管理 | cwd 工作区、标题、归档 | 按 canonical cwd 分组；会话/工作区重命名；安全归档 | **本轮补齐**；无伪造物理删除 |
 | Goal / Plan / Permission / Todo | 官方命令与专用组件 | 官方事件折叠、上下文卡片、输入区控件 | **本轮补齐** |
 | 动态命令目录 | Host 每 Agent 发布 | 合并本地原子命令与 `ctx.commands.list/execute` | **本轮补齐** |
 | 图片附件 | 粘贴/选择、内容寻址、历史画廊 | 粘贴/拖放/选择、官方 attachment store、懒加载/灯箱 | **本轮补齐** |
@@ -30,26 +31,27 @@ Desktop 已覆盖日常编码主链路，并在本轮补齐了官方命令/工�
 | Compact / Rewind | compact；Web 无 Desktop 锁语义 | 官方 compact + 原子 fork rewind | Desktop 更完整 |
 | Context/TPS | token meter | 分段上下文 + 真实完成后 TPS | 已完成 |
 | Tray/系统通知 | 浏览器通知语义 | 四态托盘、去重隐私通知 | Desktop 原生能力 |
-| Trajectory | 虚拟化事件账本、时间概览/缩放 | 普通 transcript 已保留工具/推理；无独立诊断视图 | 待补 |
-| 每消息 Like/Dislike/Note | sidecar CAS 服务 | `/feedback` 会话反馈已有；逐消息控件未接 | 待补 |
+| Trajectory | 虚拟化事件账本、时间概览/缩放 | 独立原始事件搜索/JSON 展开；最多渲染最近 1000 条 | 部分完成；尚无时间缩放 |
+| 每消息 Like/Dislike/Note | sidecar CAS 服务 | 官方 sidecar + messageId/version CAS + 可选差评备注 | **本轮补齐** |
 | Skills / `@` 引用 | 输入触发器与候选 | Agent 能使用 skills；输入框无候选 UI | 待补 |
 | 工作区选择 | Web directory picker | 原生目录选择；新会话以所选 cwd 建立并原子切换 | **本轮补齐** |
-| Agent presets / 插件清单 | Settings/Plugins 页面 | 仅模型服务商管理 | 待补；优先只读清单再开放变更 |
+| Agent presets | standard/code/minimal/cordis + 用户副本 | 四种官方真实 composition；空白会话重组，非空会话新建 | **本轮补齐**；用户副本 authoring 待补 |
+| 插件清单 | Cordis Loader inventory / 动态能力 | 内置/profile 只读；Desktop 外部 manifest 可增删启停，重启生效 | **本轮补齐**；不负责下载 npm 包 |
 | 自动更新、签名、安装器 | 部署形态相关 | 未打包 | M5 |
 
 ## 不应照搬的 Web 专属层
 
 - HTTP server、LAN authority、浏览器 transport 与 reconnect 页面；Desktop 使用 Electron IPC/Utility Process。
 - 浏览器 download controller、`HEAD` 预检和浏览器保存行为；Desktop 使用原生保存对话框。
-- 浏览器插件 roster/HMR 和页面路由壳；Desktop 只需展示与管理真实 Harness composition。
+- 浏览器页面路由壳与客户端 HMR；Desktop 展示真实 Loader inventory，并用重启应用提交外部清单。
 - Web native-open handshake；Desktop 的 Main Process 直接承担原生打开，但只接受成功 mutation 的精确白名单。
 
 ## 后续优先级
 
-1. Trajectory 诊断视图：Host 分页读取事件，Renderer 虚拟化；不能把长会话一次载入 DOM。
-2. 每消息反馈：挂载官方 sidecar，按 messageId/version 做 CAS，不写入模型历史。
-3. 子 Agent 冷/热会话只读导航，以及 Skills/`@` 候选。
-4. Agent preset / plugin inventory 和 M5 打包更新。
+1. Skills/`@` 输入候选，以及子 Agent 冷/热会话只读下钻。
+2. Trajectory 时间轴/缩放和 Host 分页读取；当前已经限制 DOM 数量。
+3. 官方 Agent preset 的 copy/remove authoring UI，以及完整后代/附件 ZIP 导出。
+4. M5 打包、签名和更新通道。
 
 ## 本轮验证入口
 
@@ -58,3 +60,5 @@ Desktop 已覆盖日常编码主链路，并在本轮补齐了官方命令/工�
 - `probe:deliverables`：官方 presentation 合并、成功 mutation 才成为交付文件。
 - `probe:native-session-state`：原生打开白名单、会话切换撤权、Desktop/DSH Web 导出快照。
 - `probe:workflow-reducer`：四类 Workflow 事件与中断恢复。
+- `probe:harness-parity-host`：工作区、重命名/归档、四种 preset、创造模式 Host 服务、插件 manifest、消息反馈业务拒绝。
+- `probe:harness-parity-ui`：工作区分组与动作、模式/插件/轨迹面板、逐消息反馈 IPC 与回放。

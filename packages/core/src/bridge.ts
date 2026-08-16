@@ -63,6 +63,49 @@ export interface SessionListItemWire {
   source: 'desktop' | 'dsh-web'
   live: boolean
   persisted: boolean
+  /** Official workspace registry membership (Desktop) or a cwd-derived
+   * read-only group (DSH Web). */
+  workspaceId?: string
+  workspaceTitle?: string
+  workspacePath?: string
+  agentPreset?: string
+}
+
+export interface WorkspaceWire {
+  id: string
+  title: string
+  path: string
+  sessionIds: string[]
+}
+
+export interface AgentPresetWire {
+  id: string
+  name: string
+  description?: string
+  trust: 'system' | 'user'
+  isDefault: boolean
+  broken?: string
+}
+
+export interface PluginInventoryWire {
+  entryId: string
+  moduleName: string
+  enabled: boolean
+  fiberPhase: 'pending' | 'loading' | 'active' | 'failed' | 'unloading' | null
+  /** Only Desktop-managed external entries can be changed from the UI.
+   * Bundle/profile entries stay read-only, matching Harness inventory. */
+  managed: boolean
+  restartRequired?: boolean
+  config?: unknown
+}
+
+export interface MessageFeedbackWire {
+  messageId: string
+  rating: 'positive' | 'negative'
+  note?: string
+  version: string
+  createdAt: number
+  updatedAt: number
 }
 
 /** One provider model shown by the Desktop model switcher. */
@@ -268,6 +311,7 @@ export type HostEvent =
       type: 'sessions/listed'
       requestId: string
       items: SessionListItemWire[]
+      workspaces: WorkspaceWire[]
       total: number
       offset: number
       limit: number
@@ -285,6 +329,32 @@ export type HostEvent =
       items: ProviderListItemWire[]
     }
   | { v: 1; type: 'providers/list-error'; requestId: string; message: string }
+  | {
+      v: 1
+      type: 'agent-presets/listed'
+      sessionId: string
+      current: string
+      blank: boolean
+      items: AgentPresetWire[]
+    }
+  | { v: 1; type: 'agent-presets/error'; message: string }
+  | { v: 1; type: 'plugins/listed'; requestId: string; items: PluginInventoryWire[] }
+  | { v: 1; type: 'plugins/error'; requestId: string; message: string }
+  | {
+      v: 1
+      type: 'plugins/mutation-result'
+      requestId: string
+      status: 'ok' | 'error'
+      message: string
+    }
+  | { v: 1; type: 'message-feedback/listed'; sessionId: string; items: MessageFeedbackWire[] }
+  | {
+      v: 1
+      type: 'message-feedback/mutation-result'
+      requestId: string
+      status: 'ok' | 'error'
+      message: string
+    }
   | {
       v: 1
       type: 'provider/save-result'
@@ -346,9 +416,45 @@ export type UiCommand =
       source?: 'all' | 'desktop' | 'dsh-web'
     }
   | { v: 1; type: 'session/preview'; requestId: string; sessionId: string }
+  | { v: 1; type: 'session/rename'; requestId: string; sessionId: string; title: string }
+  | { v: 1; type: 'session/archive'; requestId: string; sessionId: string }
+  | { v: 1; type: 'workspace/rename'; requestId: string; workspaceId: string; title: string }
   | { v: 1; type: 'providers/list'; requestId: string }
   | { v: 1; type: 'provider/add'; requestId: string; draft: ProviderDraftWire }
   | { v: 1; type: 'model/select'; requestId: string; provider: string; model: string }
+  | { v: 1; type: 'agent-presets/list'; requestId: string }
+  | { v: 1; type: 'agent-presets/select'; requestId: string; agentPreset: string }
+  | { v: 1; type: 'plugins/list'; requestId: string }
+  | {
+      v: 1
+      type: 'plugins/save'
+      requestId: string
+      entryId: string
+      moduleName: string
+      enabled: boolean
+      config?: unknown
+    }
+  | { v: 1; type: 'plugins/toggle'; requestId: string; entryId: string; enabled: boolean }
+  | { v: 1; type: 'plugins/remove'; requestId: string; entryId: string }
+  | { v: 1; type: 'message-feedback/list'; requestId: string; sessionId: string }
+  | {
+      v: 1
+      type: 'message-feedback/put'
+      requestId: string
+      sessionId: string
+      messageId: string
+      rating: 'positive' | 'negative'
+      note?: string
+      ifVersion: string | null
+    }
+  | {
+      v: 1
+      type: 'message-feedback/delete'
+      requestId: string
+      sessionId: string
+      messageId: string
+      ifVersion: string
+    }
   | { v: 1; type: 'attachment/read'; requestId: string; attachment: ImageAttachmentWire }
   | { v: 1; type: 'workspace/new'; requestId: string; cwd: string }
   | { v: 1; type: 'shutdown' }

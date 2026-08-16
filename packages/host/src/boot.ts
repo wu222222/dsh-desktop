@@ -11,6 +11,7 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import type { Context } from '@deepseek-ai/cordis'
+import { managedPluginPatches } from './plugin-manifest.js'
 
 const require2 = createRequire(import.meta.url)
 const here = dirname(fileURLToPath(import.meta.url))
@@ -126,6 +127,8 @@ export async function bootDesktopHost(options: BootDesktopOptions = {}): Promise
   const diagFile = join(dshHome, 'last-boot-diagnostic.txt')
   const sessionsRoot =
     process.env.DSH_CC_SESSION_ROOT ?? resolve(homedir(), '.dsh-cc', 'sessions.sqlite')
+  const presetRoot = resolve(dirname(require2.resolve('@deepseek-ai/dsh/package.json')), 'config', 'agent-presets')
+  process.env.DSH_CC_PRESET_ROOT = presetRoot
 
   mkdirSync(profileDir, { recursive: true })
 
@@ -156,12 +159,19 @@ export async function bootDesktopHost(options: BootDesktopOptions = {}): Promise
   const homePatches: PatchOptions[] = existsSync(homePatch)
     ? loadOverlayPatches('dsh', homePatch)
     : []
+  let pluginPatches: PatchOptions[] = []
+  try {
+    pluginPatches = managedPluginPatches(dshHome)
+  } catch (error) {
+    log(`warning: Desktop plugin manifest ignored: ${error instanceof Error ? error.message : String(error)}`)
+  }
 
   const allPatches: PatchOptions[] = [
     ...basePatches,
     ...windowsPatches,
     ...desktopPatches,
     ...homePatches,
+    ...pluginPatches,
   ]
 
   // --- module fallback --------------------------------------------------------

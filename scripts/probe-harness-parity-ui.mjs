@@ -1,0 +1,159 @@
+/** Renderer/preload probe for the Harness parity surfaces. */
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch('disable-gpu')
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repoRoot = path.resolve(here, '..')
+const entry = path.join(repoRoot, 'packages', 'desktop', 'dist', 'renderer', 'index.html')
+const preload = path.join(repoRoot, 'packages', 'desktop', 'src', 'preload', 'preload.mjs')
+if (!existsSync(entry)) {
+  console.log('[parity-ui] FAIL — built renderer missing')
+  process.exit(1)
+}
+
+const uiCommands = []
+ipcMain.on('dsh-cc:ui', (_event, command) => uiCommands.push(command))
+
+let failures = 0
+function check(name, condition) {
+  console.log(`[${condition ? 'PASS' : 'FAIL'}] ${name}`)
+  if (!condition) failures++
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+app.whenReady().then(() => {
+  const win = new BrowserWindow({
+    show: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false, preload },
+  })
+
+  win.webContents.on('did-finish-load', async () => {
+    for (let i = 0; i < 50; i++) {
+      if (await win.webContents.executeJavaScript('typeof window.dshcc === "object"').catch(() => false)) break
+      await sleep(100)
+    }
+
+    const send = (event) => win.webContents.send('dsh-cc:host', { v: 1, ...event })
+    send({ type: 'hello', host: 'parity-ui-probe', pid: 0, nodeVersion: process.version, electron: true, dshHome: '', sessionsRoot: '' })
+    send({ type: 'session/attached', sessionId: 'session-current', resumed: false, cwd: 'C:\\work\\alpha' })
+    send({ type: 'session/event', sessionId: 'session-current', event: { seq: 0, type: 'session/title', data: { title: 'Current session' } } })
+    send({ type: 'session/event', sessionId: 'session-current', event: {
+      seq: 1, type: 'assistant/message', data: {
+        message: { id: 'assistant-message-1', content: [{ type: 'text', text: 'A finalized assistant reply.' }] },
+      },
+    } })
+    send({
+      type: 'sessions/listed', requestId: 'sessions-1', total: 3, offset: 0, limit: 20,
+      workspaces: [
+        { id: 'workspace-alpha', title: 'Alpha project', path: 'C:\\work\\alpha', sessionIds: ['session-current', 'session-old'] },
+        { id: 'web:C:\\work\\beta', title: 'DSH Web · beta', path: 'C:\\work\\beta', sessionIds: ['web-session'] },
+      ],
+      items: [
+        { sessionId: 'session-current', createdAt: Date.now(), cwd: 'C:\\work\\alpha', title: 'Current session', source: 'desktop', live: true, persisted: true, workspaceId: 'workspace-alpha', workspaceTitle: 'Alpha project', workspacePath: 'C:\\work\\alpha', agentPreset: 'standard' },
+        { sessionId: 'session-old', createdAt: Date.now() - 1000, cwd: 'C:\\work\\alpha', title: 'Old session', source: 'desktop', live: false, persisted: true, workspaceId: 'workspace-alpha', workspaceTitle: 'Alpha project', workspacePath: 'C:\\work\\alpha', agentPreset: 'cordis' },
+        { sessionId: 'web-session', createdAt: Date.now() - 2000, cwd: 'C:\\work\\beta', title: 'Web read only', source: 'dsh-web', live: false, persisted: true, workspaceId: 'web:C:\\work\\beta', workspaceTitle: 'DSH Web · beta', workspacePath: 'C:\\work\\beta' },
+      ],
+    })
+    send({
+      type: 'agent-presets/listed', sessionId: 'session-current', current: 'standard', blank: true,
+      items: [
+        { id: 'standard', name: '标准模式', description: '完整编码 Agent', trust: 'system', isDefault: true },
+        { id: 'code', name: 'PTC 模式', description: '程序化工具调用', trust: 'system', isDefault: false },
+        { id: 'minimal', name: '极简模式', description: '最小工具集', trust: 'system', isDefault: false },
+        { id: 'cordis', name: '创造模式', description: '可读取与创作 Harness 组合', trust: 'system', isDefault: false },
+      ],
+    })
+    send({
+      type: 'plugins/listed', requestId: 'plugins-1', items: [
+        { entryId: 'builtin-tools', moduleName: '@deepseek-ai/dsh-tools', enabled: true, fiberPhase: 'active', managed: false },
+        { entryId: 'my-plugin', moduleName: '@example/my-plugin', enabled: false, fiberPhase: null, managed: true, restartRequired: true },
+      ],
+    })
+    send({ type: 'message-feedback/listed', sessionId: 'session-current', items: [] })
+    await sleep(250)
+
+    const sidebar = await win.webContents.executeJavaScript(`(() => {
+      const rows = [...document.querySelectorAll('.sidebar-item-row')];
+      return {
+        groups: [...document.querySelectorAll('.workspace-group-head strong')].map((el) => el.textContent),
+        rows: rows.length,
+        actions: document.querySelectorAll('.session-row-actions').length,
+        webActions: rows.find((row) => row.textContent.includes('Web read only'))?.querySelectorAll('.session-row-actions').length ?? -1,
+        agentButton: document.querySelector('.composer-agent-button')?.textContent ?? '',
+      };
+    })()`)
+    check('sessions are grouped under workspace headings', sidebar.groups.includes('Alpha project') && sidebar.groups.includes('DSH Web · beta'))
+    check('Desktop sessions have actions while DSH Web stays read-only', sidebar.rows === 3 && sidebar.actions === 2 && sidebar.webActions === 0)
+    check('current Agent mode is visible beside the composer', sidebar.agentButton.includes('标准模式'))
+
+    await win.webContents.executeJavaScript(`document.querySelector('.composer-agent-button').click()`)
+    await sleep(80)
+    const presets = await win.webContents.executeJavaScript(`(() => ({
+      open: !!document.querySelector('[aria-label="Agent 模式"]'),
+      cards: [...document.querySelectorAll('.preset-card strong')].map((el) => el.textContent),
+      selected: document.querySelectorAll('.preset-card.selected').length,
+    }))()`)
+    check('Agent picker renders all four official modes', presets.open && ['标准模式', 'PTC 模式', '极简模式', '创造模式'].every((name) => presets.cards.includes(name)))
+    check('Agent picker marks the current composition', presets.selected === 1)
+    await win.webContents.executeJavaScript(`document.querySelector('[aria-label="Agent 模式"] header button').click()`)
+
+    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.topbar .workspace-btn')].find((el) => el.textContent.includes('插件')).click()`)
+    await sleep(80)
+    const plugins = await win.webContents.executeJavaScript(`(() => ({
+      open: !!document.querySelector('[aria-label="插件管理"]'),
+      rows: document.querySelectorAll('.plugin-row').length,
+      readonly: document.querySelectorAll('.readonly-label').length,
+      managedButtons: document.querySelectorAll('.plugin-row button').length,
+      warning: document.querySelector('.plugin-warning')?.textContent ?? '',
+    }))()`)
+    check('plugin panel separates builtin inventory from managed entries', plugins.open && plugins.rows === 2 && plugins.readonly === 1 && plugins.managedButtons === 2)
+    check('plugin panel explains local-code authority and restart semantics', plugins.warning.includes('本地代码') && plugins.warning.includes('重启'))
+    await win.webContents.executeJavaScript(`document.querySelector('[aria-label="插件管理"] header button').click()`)
+
+    await win.webContents.executeJavaScript(`[...document.querySelectorAll('.topbar .workspace-btn')].find((el) => el.textContent.includes('轨迹')).click()`)
+    await sleep(80)
+    const trajectory = await win.webContents.executeJavaScript(`(() => ({
+      open: !!document.querySelector('[aria-label="会话轨迹"]'),
+      text: document.querySelector('[aria-label="会话轨迹"]')?.textContent ?? '',
+    }))()`)
+    check('raw event trajectory is available without browser-only APIs', trajectory.open && trajectory.text.includes('session/title'))
+
+    await win.webContents.executeJavaScript(`document.querySelector('.message-feedback-actions button').click()`)
+    await sleep(80)
+    check('assistant thumbs-up uses the durable message-feedback bridge', uiCommands.some((item) =>
+      item.type === 'message-feedback/put' && item.messageId === 'assistant-message-1' && item.rating === 'positive' && item.ifVersion === null))
+    send({
+      type: 'message-feedback/listed', sessionId: 'session-current',
+      items: [{ messageId: 'assistant-message-1', rating: 'positive', version: 'feedback-version-1', createdAt: 1, updatedAt: 1 }],
+    })
+    await sleep(80)
+    const selectedFeedback = await win.webContents.executeJavaScript(`document.querySelectorAll('.message-feedback-actions button.selected').length`)
+    check('persisted message rating is reflected on the transcript row', selectedFeedback === 1)
+    await win.webContents.executeJavaScript(`document.querySelector('.message-feedback-actions button.selected').click()`)
+    await sleep(80)
+    check('clicking an active rating sends versioned delete', uiCommands.some((item) =>
+      item.type === 'message-feedback/delete' && item.ifVersion === 'feedback-version-1'))
+
+    await win.webContents.executeJavaScript(`(() => {
+      window.prompt = () => 'Renamed from UI';
+      document.querySelector('.session-row-actions button[title="重命名会话"]').click();
+      document.querySelector('.workspace-group-head button[title="重命名工作区"]').click();
+      window.confirm = () => true;
+      document.querySelector('.session-row-actions button[title="删除（安全归档）"]').click();
+    })()`)
+    await sleep(100)
+    check('session rename crosses the preload command boundary', uiCommands.some((item) => item.type === 'session/rename' && item.title === 'Renamed from UI'))
+    check('workspace rename crosses the preload command boundary', uiCommands.some((item) => item.type === 'workspace/rename' && item.title === 'Renamed from UI'))
+    check('delete action sends safe archive rather than a raw message', uiCommands.some((item) => item.type === 'session/archive') && !uiCommands.some((item) => item.type === 'send'))
+
+    console.log(`\n${failures === 0 ? 'HARNESS PARITY UI PASS' : `${failures} CHECK(S) FAILED`}`)
+    app.exit(failures === 0 ? 0 : 1)
+  })
+
+  win.loadFile(entry)
+})

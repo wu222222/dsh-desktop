@@ -7,14 +7,19 @@ import {
 } from '@dsh-cc/core'
 import type {
   HarnessCommandWire,
+  AgentPresetWire,
   ImageAttachmentWire,
   ImageDraftWire,
   JobWire,
+  MessageFeedbackWire,
   PermissionPresetWire,
   ProviderDraftWire,
   ProviderListItemWire,
+  PluginInventoryWire,
   QuestionWire,
   SessionListItemWire,
+  SessionEventWire,
+  WorkspaceWire,
   SessionLockOwnerWire,
   SubagentWire,
   TranscriptState,
@@ -53,6 +58,7 @@ export interface AttachmentView {
  * session is being previewed, so returning never reloads or mutates the Agent. */
 class TranscriptStore {
   private liveState: TranscriptState = createTranscriptState()
+  private liveEvents: SessionEventWire[] = []
   state: TranscriptState = this.liveState
   version = 0
   status: ConnStatus = 'booting'
@@ -72,6 +78,10 @@ class TranscriptStore {
   jobs: JobWire[] = []
   subagents: SubagentWire[] = []
   subagentsError = ''
+  rawEvents: SessionEventWire[] = []
+  trajectoryOpen = false
+  messageFeedback = new Map<string, MessageFeedbackWire>()
+  messageFeedbackError = ''
 
   sessions: SessionListItemWire[] = []
   sessionsTotal = 0
@@ -81,6 +91,19 @@ class TranscriptStore {
   sessionsSource: SessionSource = 'all'
   sessionsLoading = false
   sessionsError = ''
+  workspaces: WorkspaceWire[] = []
+
+  agentPresets: AgentPresetWire[] = []
+  currentAgentPreset = ''
+  agentPresetBlank = true
+  agentPresetOpen = false
+  agentPresetError = ''
+
+  pluginOpen = false
+  plugins: PluginInventoryWire[] = []
+  pluginsLoading = false
+  pluginsError = ''
+  pluginMessage = ''
 
   providerOpen = false
   providers: ProviderListItemWire[] = []
@@ -138,6 +161,10 @@ class TranscriptStore {
         this.jobs = []
         this.subagents = []
         this.subagentsError = ''
+        this.rawEvents = []
+        this.liveEvents = []
+        this.messageFeedback = new Map()
+        this.messageFeedbackError = ''
         this.status = 'idle'
         break
       case 'session/previewed': {
@@ -151,6 +178,7 @@ class TranscriptStore {
           ...(typeof envelope.cwd === 'string' ? { cwd: envelope.cwd } : {}),
         }
         this.state = previewState
+        this.rawEvents = Array.isArray(envelope.events) ? envelope.events : []
         this.sidebarOpen = false
         break
       }
@@ -163,6 +191,8 @@ class TranscriptStore {
         break
       case 'session/event':
         if (envelope.event) applyTranscriptEvent(this.liveState, envelope.event)
+        if (envelope.event) this.liveEvents.push(envelope.event)
+        if (envelope.event && this.preview === null) this.rawEvents = this.liveEvents
         if (this.preview === null) this.state = this.liveState
         this.status = this.liveState.working ? 'working' : 'idle'
         break
@@ -213,6 +243,9 @@ class TranscriptStore {
         const mark = envelope.status === 'ok' ? '✓' : '✗'
         const detail = typeof envelope.detail === 'string' && envelope.detail !== '' ? `\n${envelope.detail}` : ''
         appendNoticeRow(this.preview === null ? this.liveState : this.state, `${mark} ${envelope.message ?? ''}${detail}`)
+        if (envelope.status === 'ok' && ['session/rename', 'session/archive', 'workspace/rename'].includes(envelope.command)) {
+          window.setTimeout(() => this.requestSessions(0, this.sessionsQuery, this.sessionsSource), 30)
+        }
         break
       }
       case 'model/changed':
@@ -222,6 +255,7 @@ class TranscriptStore {
         break
       case 'sessions/listed':
         this.sessions = Array.isArray(envelope.items) ? envelope.items : []
+        this.workspaces = Array.isArray(envelope.workspaces) ? envelope.workspaces : []
         this.sessionsTotal = envelope.total ?? 0
         this.sessionsOffset = envelope.offset ?? 0
         this.sessionsLimit = envelope.limit ?? 20
@@ -240,6 +274,42 @@ class TranscriptStore {
       case 'providers/list-error':
         this.providersLoading = false
         this.providersError = envelope.message ?? 'provider query failed'
+        break
+      case 'agent-presets/listed':
+        if (envelope.sessionId === this.sessionId) {
+          this.agentPresets = Array.isArray(envelope.items) ? envelope.items : []
+          this.currentAgentPreset = envelope.current ?? ''
+          this.agentPresetBlank = Boolean(envelope.blank)
+          this.agentPresetError = ''
+        }
+        break
+      case 'agent-presets/error':
+        this.agentPresetError = envelope.message ?? 'Agent 模式读取失败'
+        break
+      case 'plugins/listed':
+        this.plugins = Array.isArray(envelope.items) ? envelope.items : []
+        this.pluginsLoading = false
+        this.pluginsError = ''
+        break
+      case 'plugins/error':
+        this.pluginsLoading = false
+        this.pluginsError = envelope.message ?? '插件清单读取失败'
+        break
+      case 'plugins/mutation-result':
+        this.pluginMessage = envelope.message ?? ''
+        if (envelope.status === 'error') this.pluginsError = envelope.message ?? '插件操作失败'
+        break
+      case 'message-feedback/listed':
+        if (envelope.sessionId === this.sessionId) {
+          this.messageFeedback = new Map(
+            (Array.isArray(envelope.items) ? envelope.items : []).map((item: MessageFeedbackWire) => [item.messageId, item]),
+          )
+          this.messageFeedbackError = ''
+        }
+        break
+      case 'message-feedback/mutation-result':
+        this.messageFeedbackError = envelope.status === 'error' ? (envelope.message ?? '评价操作失败') : ''
+        if (envelope.status === 'error') appendNoticeRow(this.liveState, `✗ 消息评价失败：${this.messageFeedbackError}`)
         break
       case 'provider/save-result':
         this.providerSaveMessage = envelope.message ?? ''
@@ -332,14 +402,31 @@ class TranscriptStore {
     this.runCommand(`/resume ${session.sessionId}`)
   }
 
+  renameSession = (sessionId: string, title: string): void => {
+    window.dshcc.renameSession(crypto.randomUUID(), sessionId, title)
+  }
+
+  archiveSession = (sessionId: string): void => {
+    window.dshcc.archiveSession(crypto.randomUUID(), sessionId)
+  }
+
+  renameWorkspace = (workspaceId: string, title: string): void => {
+    window.dshcc.renameWorkspace(crypto.randomUUID(), workspaceId, title)
+  }
+
   restoreLiveSession = (): void => {
     this.preview = null
     this.state = this.liveState
+    this.rawEvents = this.liveEvents
     this.changed()
   }
 
   toggleProviders = (): void => {
     this.providerOpen = !this.providerOpen
+    if (this.providerOpen) {
+      this.agentPresetOpen = false
+      this.pluginOpen = false
+    }
     this.providerSaveMessage = ''
     if (this.providerOpen) this.requestProviders()
     this.changed()
@@ -361,6 +448,76 @@ class TranscriptStore {
   selectModel = (provider: string, model: string): void => {
     window.dshcc.selectModel(crypto.randomUUID(), provider, model)
     this.providerOpen = false
+    this.changed()
+  }
+
+  toggleAgentPresets = (): void => {
+    this.agentPresetOpen = !this.agentPresetOpen
+    if (this.agentPresetOpen) {
+      this.providerOpen = false
+      this.pluginOpen = false
+    }
+    if (this.agentPresetOpen) window.dshcc.listAgentPresets(crypto.randomUUID())
+    this.changed()
+  }
+
+  selectAgentPreset = (agentPreset: string): void => {
+    window.dshcc.selectAgentPreset(crypto.randomUUID(), agentPreset)
+    this.agentPresetOpen = false
+    this.changed()
+  }
+
+  togglePlugins = (): void => {
+    this.pluginOpen = !this.pluginOpen
+    if (this.pluginOpen) {
+      this.providerOpen = false
+      this.agentPresetOpen = false
+    }
+    this.pluginMessage = ''
+    if (this.pluginOpen) this.requestPlugins()
+    this.changed()
+  }
+
+  requestPlugins = (): void => {
+    this.pluginsLoading = true
+    this.pluginsError = ''
+    window.dshcc.listPlugins(crypto.randomUUID())
+    this.changed()
+  }
+
+  savePlugin = (entry: { entryId: string; moduleName: string; enabled: boolean; config?: unknown }): void => {
+    this.pluginMessage = ''
+    window.dshcc.savePlugin(crypto.randomUUID(), entry)
+  }
+
+  togglePlugin = (entryId: string, enabled: boolean): void => {
+    window.dshcc.togglePlugin(crypto.randomUUID(), entryId, enabled)
+  }
+
+  removePlugin = (entryId: string): void => {
+    window.dshcc.removePlugin(crypto.randomUUID(), entryId)
+  }
+
+  rateMessage = (messageId: string, rating: 'positive' | 'negative', note?: string): void => {
+    const current = this.messageFeedback.get(messageId)
+    this.messageFeedbackError = ''
+    if (current?.rating === rating) {
+      window.dshcc.deleteMessageFeedback(crypto.randomUUID(), this.sessionId, messageId, current.version)
+    } else {
+      window.dshcc.putMessageFeedback(
+        crypto.randomUUID(),
+        this.sessionId,
+        messageId,
+        rating,
+        note,
+        current?.version ?? null,
+      )
+    }
+    this.changed()
+  }
+
+  toggleTrajectory = (): void => {
+    this.trajectoryOpen = !this.trajectoryOpen
     this.changed()
   }
 

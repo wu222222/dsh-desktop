@@ -80,6 +80,56 @@
 - id: hmr
   disabled: true
 
+# The multi-session Desktop uses the official Web-app agent-plane split: the
+# model-facing composition is mounted per session by dsh-agent-presets. Host
+# registries/services remain in dsh-base; only these agent contributions move.
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: tool-str-replace-editor
+  disabled: true
+- id: skill-filesystem
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: plan-mode
+  disabled: true
+- id: compaction-basic
+  disabled: true
+- id: command-compact
+  disabled: true
+- id: tool-result-pruner
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: workflow-worker-thread
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-ralph
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-web
+  disabled: true
+
 # ── dsh-cc-desktop rows ─────────────────────────────────────────────────────
 
 - insert:
@@ -101,3 +151,39 @@
       disabled: !!js process.env.DSH_CC_DESKTOP_JSONL === '1'
       config:
         path: !!js process.env.DSH_CC_SESSION_ROOT ?? (process.env.USERPROFILE ?? process.env.HOME) + '/.dsh-cc/sessions.sqlite'
+
+    # Official durable domains used by workspace grouping and message feedback.
+    - id: storage
+      name: '@deepseek-ai/dsh-storage'
+
+    - id: storage-json
+      name: '@deepseek-ai/dsh-storage-json'
+      config:
+        root: !!js (process.env.DSH_HOME ?? (process.env.USERPROFILE ?? process.env.HOME) + '/.dsh-cc-desktop') + '/storages'
+
+    - id: storage-domain
+      name: '@deepseek-ai/dsh-storage-domain'
+      config:
+        backend: json
+
+    - id: workspace
+      name: '@deepseek-ai/dsh-workspace'
+
+    - id: message-feedback
+      name: '@deepseek-ai/dsh-message-feedback'
+      config:
+        maxNoteBytes: 8192
+
+    # Shipped modes are read-only; personal copies live under
+    # $DSH_HOME/.agent-presets, owned by the official roster service.
+    - id: agent-presets
+      name: '@deepseek-ai/dsh-agent-presets'
+      config:
+        default: standard
+        roots: !!js "[{ path: process.env.DSH_CC_PRESET_ROOT, trust: 'system' }]"
+
+    # Host-plane singleton required by the official `cordis` (creative)
+    # preset. The preset contributes only its model-facing tool; dynamic
+    # package lifecycle and inspect providers are process-wide services.
+    - id: cordis-host-runner
+      name: '@deepseek-ai/dsh-cordis-host-runner'
