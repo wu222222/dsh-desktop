@@ -3,6 +3,7 @@ import type { ImageDraftWire, ImageMediaTypeWire, SubagentWire } from '@dsh-cc/c
 import { matchCommands, parseSlashCommand } from '@dsh-cc/core'
 import { store } from '../store'
 import { ContextDock } from './ContextDock'
+import { ContextBar, TpsBadge } from './StatusMetrics'
 
 interface MenuCommand {
   id: string
@@ -381,6 +382,10 @@ export function Composer() {
           ↑
         </button>
       </div>
+      </div>
+      <div className="composer-metrics">
+        <ContextBar />
+        <TpsBadge />
       </div>
     </footer>
   )

@@ -7,9 +7,9 @@ import { QuestionPanel } from './components/QuestionPanel'
 import { LockNotice } from './components/LockNotice'
 import { HelpPanel } from './components/HelpPanel'
 import { SessionSidebar } from './components/SessionSidebar'
-import { ProviderPanel } from './components/ProviderPanel'
+import { SettingsPanel } from './components/SettingsPanel'
+import { NewSessionDialog } from './components/NewSessionDialog'
 import { AgentPresetPanel } from './components/AgentPresetPanel'
-import { PluginPanel } from './components/PluginPanel'
 import { TrajectoryPanel } from './components/TrajectoryPanel'
 
 export function App() {
@@ -49,9 +49,9 @@ export function App() {
           <QuestionPanel />
           <HelpPanel />
         </div>
-        <ProviderPanel />
+        <SettingsPanel />
+        <NewSessionDialog />
         <AgentPresetPanel />
-        <PluginPanel />
         <Composer />
       </section>
       <TrajectoryPanel />

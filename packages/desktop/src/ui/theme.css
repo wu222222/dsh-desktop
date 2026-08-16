@@ -639,6 +639,26 @@ button.context-card-main:hover { background: rgba(255,255,255,.025); }
 .settings-panel > header span { margin-top: 3px; color: #687789; font-size: 10px; }
 .settings-panel > header button { width: 30px; height: 30px; border: 0; border-radius: 8px; color: #8190a1; background: transparent; font-size: 20px; cursor: pointer; }
 .settings-panel > header button:hover { color: white; background: rgba(255,255,255,.05); }
+.settings-panel-unified { width: min(860px, 100%); }
+.settings-tabs { flex: none; height: 42px; display: flex; gap: 4px; align-items: flex-end; padding: 0 14px; border-bottom: 1px solid #222d39; }
+.settings-tabs button { height: 36px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; color: #7d8b9d; background: transparent; font-size: 12px; cursor: pointer; }
+.settings-tabs button:hover { color: #d3e1ec; }
+.settings-tabs button.active { color: #73b7f2; border-bottom-color: #5da7e6; }
+.settings-tab-body { flex: 1; min-height: 0; display: flex; }
+.settings-tab-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.provider-tab-content { padding: 0; }
+.provider-tab-content .model-popover-head { flex: none; height: 46px; border-bottom: 1px solid #222d39; }
+.plugin-tab-content { padding: 10px 12px; overflow-y: auto; }
+.plugin-tab-content .plugin-list { min-height: 0; flex: 1; padding: 8px 0; }
+.new-session-dialog { width: min(480px, 100%); }
+.new-session-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.new-session-current { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid #263544; border-radius: 10px; background: #0e151e; }
+.new-session-label { color: #647487; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.new-session-current code { overflow: hidden; color: #b6c6d6; font: 11px/1.4 "Cascadia Code", Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.new-session-actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.new-session-actions .btn { height: 36px; padding: 0 10px; border-radius: 9px; font-size: 11px; }
+.new-session-hint { margin: 0; color: #5f6e80; font-size: 10.5px; line-height: 1.5; }
+.composer-metrics { max-width: 940px; margin: 6px auto 0; display: flex; gap: 12px; align-items: center; justify-content: center; color: #5f6e80; font-size: 10px; }
 .settings-error, .settings-success, .plugin-warning { margin: 10px 12px 0; padding: 8px 10px; border-radius: 8px; font-size: 10.5px; line-height: 1.45; }
 .settings-error { color: var(--error); background: rgba(117,43,49,.16); }
 .settings-success { color: var(--ok); background: rgba(49,105,64,.14); }

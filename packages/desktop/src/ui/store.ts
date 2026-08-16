@@ -71,6 +71,7 @@ class TranscriptStore {
   activeQuestion: ActiveQuestion | null = null
   locked: LockedSession | null = null
   helpOpen = false
+  newSessionOpen = false
   sidebarOpen = true
   preview: SessionPreview | null = null
   harnessCommands: HarnessCommandWire[] = []
@@ -102,13 +103,13 @@ class TranscriptStore {
   agentPresetOpen = false
   agentPresetError = ''
 
-  pluginOpen = false
+  settingsOpen = false
+  settingsTab: 'models' | 'plugins' = 'models'
   plugins: PluginInventoryWire[] = []
   pluginsLoading = false
   pluginsError = ''
   pluginMessage = ''
 
-  providerOpen = false
   providers: ProviderListItemWire[] = []
   providersLoading = false
   providersError = ''
@@ -389,6 +390,25 @@ class TranscriptStore {
   openHelp = (): void => { this.helpOpen = true; this.changed() }
   closeHelp = (): void => { this.helpOpen = false; this.changed() }
 
+  openNewSessionDialog = (): void => {
+    this.newSessionOpen = true
+    this.settingsOpen = false
+    this.agentPresetOpen = false
+    this.changed()
+  }
+  closeNewSessionDialog = (): void => {
+    this.newSessionOpen = false
+    this.changed()
+  }
+  createNewSessionCurrentWorkspace = (): void => {
+    this.newSessionOpen = false
+    this.runCommand('/new')
+  }
+  createNewSessionWithWorkspace = (): void => {
+    this.newSessionOpen = false
+    void this.chooseWorkspace()
+  }
+
   toggleSidebar = (): void => {
     this.sidebarOpen = !this.sidebarOpen
     if (this.sidebarOpen) this.requestSessions(0, this.sessionsQuery, this.sessionsSource)
@@ -436,16 +456,38 @@ class TranscriptStore {
     this.changed()
   }
 
-  toggleProviders = (): void => {
-    this.providerOpen = !this.providerOpen
-    if (this.providerOpen) {
-      this.agentPresetOpen = false
-      this.pluginOpen = false
+  toggleSettings = (tab: 'models' | 'plugins'): void => {
+    if (this.settingsOpen && this.settingsTab === tab) {
+      this.settingsOpen = false
+      this.changed()
+      return
     }
+    this.settingsOpen = true
+    this.settingsTab = tab
+    this.agentPresetOpen = false
     this.providerSaveMessage = ''
-    if (this.providerOpen) this.requestProviders()
+    this.pluginMessage = ''
+    if (tab === 'models') this.requestProviders()
+    else this.requestPlugins()
     this.changed()
   }
+
+  closeSettings = (): void => {
+    if (!this.settingsOpen) return
+    this.settingsOpen = false
+    this.changed()
+  }
+
+  setSettingsTab = (tab: 'models' | 'plugins'): void => {
+    if (this.settingsTab === tab) return
+    this.settingsTab = tab
+    if (tab === 'models') this.requestProviders()
+    else this.requestPlugins()
+    this.changed()
+  }
+
+  toggleProviders = (): void => this.toggleSettings('models')
+  togglePlugins = (): void => this.toggleSettings('plugins')
 
   requestProviders = (): void => {
     this.providersLoading = true
@@ -468,15 +510,14 @@ class TranscriptStore {
 
   selectModel = (provider: string, model: string): void => {
     window.dshcc.selectModel(crypto.randomUUID(), provider, model)
-    this.providerOpen = false
+    this.settingsOpen = false
     this.changed()
   }
 
   toggleAgentPresets = (): void => {
     this.agentPresetOpen = !this.agentPresetOpen
     if (this.agentPresetOpen) {
-      this.providerOpen = false
-      this.pluginOpen = false
+      this.settingsOpen = false
     }
     if (this.agentPresetOpen) window.dshcc.listAgentPresets(crypto.randomUUID())
     this.changed()
@@ -485,17 +526,6 @@ class TranscriptStore {
   selectAgentPreset = (agentPreset: string): void => {
     window.dshcc.selectAgentPreset(crypto.randomUUID(), agentPreset)
     this.agentPresetOpen = false
-    this.changed()
-  }
-
-  togglePlugins = (): void => {
-    this.pluginOpen = !this.pluginOpen
-    if (this.pluginOpen) {
-      this.providerOpen = false
-      this.agentPresetOpen = false
-    }
-    this.pluginMessage = ''
-    if (this.pluginOpen) this.requestPlugins()
     this.changed()
   }
 

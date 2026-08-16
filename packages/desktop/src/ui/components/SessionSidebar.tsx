@@ -68,7 +68,7 @@ export function SessionSidebar() {
         <button type="button" className="icon-btn sidebar-close" onClick={store.toggleSidebar} aria-label="收起侧栏">‹</button>
       </div>
 
-      <button type="button" className="new-chat" onClick={() => store.runCommand('/new')}>
+      <button type="button" className="new-chat" onClick={store.openNewSessionDialog}>
         <span>＋</span><strong>新建会话</strong><kbd>Ctrl N</kbd>
       </button>
 

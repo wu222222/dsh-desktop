@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { store } from '../store'
-import { ContextBar, TpsBadge } from './StatusMetrics'
 import { HarnessActivity } from './HarnessActivity'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -27,10 +26,8 @@ export function Topbar() {
           </div>
         </div>
         <div className="topbar-actions">
-          <div className="metrics"><ContextBar /><TpsBadge /></div>
           <HarnessActivity />
           <button type="button" className="workspace-btn" title="查看与管理 Harness 插件" onClick={store.togglePlugins}>⬡ <span>插件</span></button>
-          {!store.preview ? <button type="button" className="workspace-btn" title="选择目录并创建新会话" onClick={() => void store.chooseWorkspace()}>⌂ <span>工作区</span></button> : null}
           {viewedId ? <button type="button" className="export-btn" title={exportMessage || '导出当前所选会话的事件快照'} onClick={async () => {
             const result = await window.dshcc.exportSession(viewedId)
             setExportMessage(result.message)

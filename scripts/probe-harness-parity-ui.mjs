@@ -105,15 +105,27 @@ app.whenReady().then(() => {
     await win.webContents.executeJavaScript(`[...document.querySelectorAll('.topbar .workspace-btn')].find((el) => el.textContent.includes('插件')).click()`)
     await sleep(80)
     const plugins = await win.webContents.executeJavaScript(`(() => ({
-      open: !!document.querySelector('[aria-label="插件管理"]'),
+      settingsOpen: !!document.querySelector('[aria-label="设置"]'),
+      activeTab: document.querySelector('.settings-tabs .active')?.textContent ?? '',
+      contentOpen: !!document.querySelector('[aria-label="插件管理"]'),
       rows: document.querySelectorAll('.plugin-row').length,
       readonly: document.querySelectorAll('.readonly-label').length,
       managedButtons: document.querySelectorAll('.plugin-row button').length,
       warning: document.querySelector('.plugin-warning')?.textContent ?? '',
     }))()`)
-    check('plugin panel separates builtin inventory from managed entries', plugins.open && plugins.rows === 2 && plugins.readonly === 1 && plugins.managedButtons === 2)
+    check('plugin settings live in the unified settings window', plugins.settingsOpen && plugins.activeTab === '插件设置' && plugins.contentOpen)
+    check('plugin panel separates builtin inventory from managed entries', plugins.rows === 2 && plugins.readonly === 1 && plugins.managedButtons === 2)
     check('plugin panel explains local-code authority and restart semantics', plugins.warning.includes('本地代码') && plugins.warning.includes('重启'))
-    await win.webContents.executeJavaScript(`document.querySelector('[aria-label="插件管理"] header button').click()`)
+    await win.webContents.executeJavaScript(`document.querySelector('[aria-label="设置"] header button').click()`)
+
+    await win.webContents.executeJavaScript(`document.querySelector('.new-chat').click()`)
+    await sleep(60)
+    const newSession = await win.webContents.executeJavaScript(`!!document.querySelector('[aria-label="新建会话"]')`)
+    check('new session dialog opens from sidebar', newSession)
+    await win.webContents.executeJavaScript(`document.querySelector('[aria-label="新建会话"] header button').click()`)
+    await sleep(40)
+    const composerMetrics = await win.webContents.executeJavaScript(`document.querySelectorAll('.composer-metrics > *').length > 0`)
+    check('context/tps metrics live below composer', composerMetrics)
 
     send({ type: 'subagents/listed', sessionId: 'session-current', items: [
       { id: 'child-1', parentId: 'session-current', depth: 1, kind: 'child', activity: 'running', mode: 'continuable', label: 'UI Reviewer', hasChildren: false },

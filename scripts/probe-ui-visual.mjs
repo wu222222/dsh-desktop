@@ -88,7 +88,7 @@ app.whenReady().then(() => {
     await win.webContents.executeJavaScript(`document.querySelector('.composer-model-button').click()`)
     await new Promise((resolve) => setTimeout(resolve, 300))
     const report = await win.webContents.executeJavaScript(`(() => ({
-      popover: !!document.querySelector('.model-popover'),
+      popover: !!document.querySelector('.settings-panel-unified') && document.querySelector('.settings-tabs .active')?.textContent === '模型设置',
       models: document.querySelectorAll('.model-option').length,
       groups: document.querySelectorAll('.model-group').length,
       oldCards: document.querySelectorAll('.provider-card').length,
