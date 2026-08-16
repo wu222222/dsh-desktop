@@ -1,11 +1,14 @@
+import { useState } from 'react'
 import { store } from '../store'
 import { ContextBar, TpsBadge } from './StatusMetrics'
+import { HarnessActivity } from './HarnessActivity'
 
 const STATUS_LABEL: Record<string, string> = {
   booting: '正在启动', idle: '已就绪', working: '思考中', locked: '会话占用', error: '发生错误',
 }
 
 export function Topbar() {
+  const [exportMessage, setExportMessage] = useState('')
   const viewedId = store.preview?.sessionId ?? store.sessionId
   const title = store.preview?.title || store.state.title || (viewedId ? `会话 ${viewedId.slice(0, 8)}` : '新会话')
   const cwd = store.preview?.cwd ?? store.cwd
@@ -24,6 +27,13 @@ export function Topbar() {
       </div>
       <div className="topbar-actions">
         <div className="metrics"><ContextBar /><TpsBadge /></div>
+        <HarnessActivity />
+        {!store.preview ? <button type="button" className="workspace-btn" title="选择目录并创建新会话" onClick={() => void store.chooseWorkspace()}>⌂ <span>工作区</span></button> : null}
+        {viewedId ? <button type="button" className="export-btn" title={exportMessage || '导出当前所选会话的事件快照'} onClick={async () => {
+          const result = await window.dshcc.exportSession(viewedId)
+          setExportMessage(result.message)
+          window.setTimeout(() => setExportMessage(''), 3000)
+        }}>⇩ <span>{exportMessage || '导出'}</span></button> : null}
         <span className={`status-pill status-${store.status}`}><i />{STATUS_LABEL[store.status] ?? store.status}</span>
       </div>
     </header>

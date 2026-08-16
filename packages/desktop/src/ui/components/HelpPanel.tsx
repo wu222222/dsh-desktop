@@ -31,6 +31,13 @@ export function HelpPanel() {
             ))}
           </div>
         ))}
+        {store.harnessCommands.map((command) => (
+          <div className="help-item harness" key={command.name}>
+            <div className="help-usage">/{command.name}{command.inputHint ? ` ${command.inputHint}` : ''}</div>
+            <div className="help-desc">{command.description}</div>
+            <div className="help-source">Harness 官方命令</div>
+          </div>
+        ))}
       </div>
       <div className="help-actions">
         <button type="button" className="btn btn-primary" onClick={() => store.closeHelp()}>

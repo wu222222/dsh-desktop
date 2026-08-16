@@ -11,8 +11,8 @@ contextBridge.exposeInMainWorld('dshcc', {
     ipcRenderer.on('dsh-cc:host', listener)
     return () => ipcRenderer.removeListener('dsh-cc:host', listener)
   },
-  send(text) {
-    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'send', text })
+  send(text, images) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'send', text, ...(images?.length ? { images } : {}) })
   },
   cancel() {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'cancel' })
@@ -43,5 +43,20 @@ contextBridge.exposeInMainWorld('dshcc', {
   },
   selectModel(requestId, provider, model) {
     ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'model/select', requestId, provider, model })
+  },
+  readAttachment(requestId, attachment) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'attachment/read', requestId, attachment })
+  },
+  openPath(path) {
+    return ipcRenderer.invoke('dsh-cc:open-path', path)
+  },
+  exportSession(sessionId) {
+    return ipcRenderer.invoke('dsh-cc:export-session', sessionId)
+  },
+  chooseWorkspace() {
+    return ipcRenderer.invoke('dsh-cc:choose-workspace')
+  },
+  createWorkspaceSession(requestId, cwd) {
+    ipcRenderer.send('dsh-cc:ui', { v: 1, type: 'workspace/new', requestId, cwd })
   },
 })

@@ -8,13 +8,15 @@
  * Tray/notification policy lives in tray-controller.mjs. Default window
  * close still quits; "关闭到托盘" is opt-in.
  */
-import { app, BrowserWindow, ipcMain, Menu } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import path from 'node:path'
 import { existsSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { startHost } from './host-process.mjs'
 import { DesktopTrayController } from './tray-controller.mjs'
 import { appUserModelId } from './lifecycle.mjs'
+import { NativeSessionState } from './native-session-state.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -29,6 +31,7 @@ let host
 let win
 let tray
 let shuttingDown = false
+const nativeSessions = new NativeSessionState()
 
 function createWindow() {
   win = new BrowserWindow({
@@ -63,6 +66,7 @@ function forwardToRenderer(event) {
 }
 
 function forwardEverywhere(event) {
+  nativeSessions.observe(event)
   forwardToRenderer(event)
   try {
     tray?.handleHostEvent(event)
@@ -132,6 +136,47 @@ app.whenReady().then(() => {
 
 ipcMain.on('dsh-cc:ui', (_ipcEvent, command) => {
   sendHost(command)
+})
+
+ipcMain.handle('dsh-cc:open-path', async (_ipcEvent, requestedPath) => {
+  const allowed = nativeSessions.openablePath(requestedPath)
+  if (allowed === undefined) return { ok: false, message: '该路径不是当前会话成功生成的文件' }
+  const error = await shell.openPath(allowed)
+  return error === '' ? { ok: true, message: '已打开' } : { ok: false, message: error }
+})
+
+ipcMain.handle('dsh-cc:export-session', async (_ipcEvent, sessionId) => {
+  const selected = nativeSessions.exportSnapshot(sessionId)
+  if (selected === undefined) return { ok: false, message: '找不到当前选择的会话' }
+  const result = await dialog.showSaveDialog(win, {
+    title: '导出会话事件',
+    defaultPath: `dsh-session-${String(selected.sessionId).slice(0, 12)}.json`,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  })
+  if (result.canceled || !result.filePath) return { ok: false, message: '已取消导出' }
+  const artifact = {
+    format: 'dsh-desktop-session-events/v1',
+    exportedAt: new Date().toISOString(),
+    session: {
+      sessionId: selected.sessionId,
+      source: selected.source,
+      ...(selected.title ? { title: selected.title } : {}),
+      ...(selected.cwd ? { cwd: selected.cwd } : {}),
+    },
+    events: selected.events,
+  }
+  await writeFile(result.filePath, `${JSON.stringify(artifact, null, 2)}\n`, 'utf8')
+  return { ok: true, message: `已导出 ${selected.events.length} 条事件` }
+})
+
+ipcMain.handle('dsh-cc:choose-workspace', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    title: '选择新会话工作目录',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  return result.canceled || result.filePaths.length === 0
+    ? { ok: false, message: '已取消选择' }
+    : { ok: true, path: result.filePaths[0] }
 })
 
 app.on('before-quit', () => {

@@ -9,12 +9,14 @@
  *   - /resume locks the target first, then switches; failure-free path here;
  *   - unknown command and missing-argument errors never touch the model;
  *   - /model (no args) reports the official model list;
+ *   - the official Harness directory exposes goal/plan/permission/feedback;
+ *   - official commands mutate their durable domain events without becoming prompts;
  *   - /help reports the registry text.
  *
  * Fake API key, throwaway DSH_HOME and session store — no user data touched.
  */
 import { app } from 'electron'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -37,8 +39,13 @@ function check(name, cond) {
 
 let host
 let attached = []
+let attachedMeta = []
 const pendingResults = new Map()
 let bootErrors = []
+let commandDirectories = []
+let sessionEvents = []
+let jobDirectories = []
+let subagentDirectories = []
 
 function waitFor(predicate, timeoutMs, label) {
   return new Promise((resolve, reject) => {
@@ -76,12 +83,17 @@ app.whenReady().then(async () => {
     onEvent: (event) => {
       if (event?.type === 'session/attached') {
         attached.push(event.sessionId)
+        attachedMeta.push(event)
         console.log(`[command-host] attached: ${event.sessionId} (${event.resumed ? 'resumed' : 'new'})`)
       }
       if (event?.type === 'command/result') {
         pendingResults.set(event.requestId, event)
         console.log(`[command-host:result] ${event.command}: ${event.status} — ${event.message}`)
       }
+      if (event?.type === 'commands/listed') commandDirectories.push(event)
+      if (event?.type === 'jobs/listed') jobDirectories.push(event)
+      if (event?.type === 'subagents/listed') subagentDirectories.push(event)
+      if (event?.type === 'session/event') sessionEvents.push(event.event)
       if (event?.type === 'error') bootErrors.push(event)
     },
     onExit: (code) => {
@@ -93,6 +105,41 @@ app.whenReady().then(async () => {
   try {
     const first = await waitFor(() => (attached.length >= 1 ? attached[0] : undefined), 90_000, 'initial attach')
     console.log(`[command-host] initial session ${first}`)
+    const directory = await waitFor(
+      () => commandDirectories.find((item) => item.sessionId === first),
+      30_000,
+      'Harness command directory',
+    )
+    const officialNames = directory.items.map((item) => item.name)
+    check('official command directory exposes goal/plan/permission/feedback',
+      ['goal', 'plan', 'permission', 'feedback'].every((name) => officialNames.includes(name)))
+    check('Desktop-owned compact is not duplicated in the official menu', !officialNames.includes('compact'))
+    const jobs = await waitFor(() => jobDirectories.find((item) => item.sessionId === first), 30_000, 'Harness jobs mirror')
+    const subagents = await waitFor(() => subagentDirectories.find((item) => item.sessionId === first), 30_000, 'Harness subagent directory')
+    check('official jobs mirror is scoped to the attached session', Array.isArray(jobs.items))
+    check('official subagent directory is scoped to the attached session', Array.isArray(subagents.items))
+
+    const planOn = await runCommand('/plan')
+    check('/plan executes through the official registry', planOn.status === 'ok')
+    await waitFor(() => sessionEvents.find((event) => event.type === 'plan/mode' && event.data?.active === true), 10_000, 'plan on event')
+    const planOff = await runCommand('/plan off')
+    check('/plan off executes through the official registry', planOff.status === 'ok')
+    await waitFor(() => sessionEvents.find((event) => event.type === 'plan/mode' && event.data?.active === false), 10_000, 'plan off event')
+
+    const goalCreate = await runCommand('/goal Verify Desktop Harness parity')
+    check('/goal creates a durable official goal', goalCreate.status === 'ok')
+    await waitFor(() => sessionEvents.find((event) => event.type === 'goal/change' && event.data?.operation === 'create'), 10_000, 'goal create event')
+    const goalPause = await runCommand('/goal pause')
+    check('/goal pause uses the same official goal domain', goalPause.status === 'ok')
+    await runCommand('/goal clear')
+
+    const permission = await runCommand('/permission workspace-write')
+    check('/permission switches the official session preset', permission.status === 'ok')
+    await waitFor(() => sessionEvents.find((event) => event.type === 'permission/preset' && event.data?.preset === 'workspace-write'), 10_000, 'permission event')
+
+    const feedback = await runCommand('/feedback Desktop command bridge probe')
+    check('/feedback records official session feedback', feedback.status === 'ok')
+    await waitFor(() => sessionEvents.find((event) => event.type === 'feedback/record'), 10_000, 'feedback event')
 
     const newResult = await runCommand('/new')
     check('/new reports success', newResult.status === 'ok')
@@ -127,6 +174,21 @@ app.whenReady().then(async () => {
 
     const helpResult = await runCommand('/help')
     check('/help returns the registry text', helpResult.status === 'ok' && helpResult.message.includes('/new') && helpResult.message.includes('/compact'))
+
+    const workspace = path.join(dshHome, 'selected-workspace')
+    mkdirSync(workspace)
+    host.send({ v: 1, type: 'workspace/new', requestId: 'workspace-new', cwd: workspace })
+    const workspaceResult = await waitFor(() => pendingResults.get('workspace-new'), 60_000, 'workspace/new')
+    const workspaceSession = await waitFor(() => attachedMeta[3], 60_000, 'workspace attach')
+    check('native workspace request creates a new session', workspaceResult.status === 'ok' && workspaceSession.sessionId !== first)
+    check('new session uses the selected immutable cwd', workspaceSession.cwd === path.resolve(workspace))
+    const releasedBeforeWorkspace = locks.acquire(first)
+    check('workspace switch releases the previous session lock', releasedBeforeWorkspace.ok)
+    if (releasedBeforeWorkspace.ok) releasedBeforeWorkspace.handle.release()
+
+    host.send({ v: 1, type: 'workspace/new', requestId: 'workspace-bad', cwd: 'relative/path' })
+    const badWorkspace = await waitFor(() => pendingResults.get('workspace-bad'), 30_000, 'bad workspace/new')
+    check('forged relative workspace is rejected without switching', badWorkspace.status === 'error' && attachedMeta.length === 4)
 
     check('no boot errors observed', bootErrors.length === 0)
     console.log(`\n${failures === 0 ? 'COMMAND HOST PASS' : `${failures} CHECK(S) FAILED`}`)

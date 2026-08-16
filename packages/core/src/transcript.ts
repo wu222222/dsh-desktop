@@ -20,7 +20,7 @@
  *    cursors are transient fold bookkeeping and are never rendered directly.
  */
 
-import type { SessionEventWire } from './bridge.js'
+import type { ImageAttachmentWire, SessionEventWire, ToolPresentationWire } from './bridge.js'
 
 /** Per-request token usage (LLM-layer shape). Counts are disjoint: inputTokens
  * is uncached input only; context occupancy ≈ input + cacheRead + cacheWrite. */
@@ -66,6 +66,47 @@ export interface ToolCardState {
   resultText?: string
   resultFull?: string
   errorText?: string
+  /** Official provider-neutral render intent from the executing tool. */
+  presentation?: ToolPresentationWire
+}
+
+/** Official whole-list todo snapshot. */
+export interface TranscriptTodo {
+  content: string
+  status: 'pending' | 'in_progress' | 'completed'
+}
+
+/** Durable same-session goal projected from the latest goal/change event. */
+export interface TranscriptGoal {
+  id: string
+  revision: number
+  objective: string
+  phase: 'active' | 'paused' | 'blocked' | 'complete'
+  maxGoalRounds: number
+  roundsStarted: number
+  blockedReason?: { code: string; message: string }
+}
+
+/** Durable access controls folded from official permission events. */
+export interface TranscriptPermission {
+  preset?: string
+  sandbox?: string
+  approval?: string
+}
+
+export interface TranscriptWorkflowMember {
+  seq: number
+  label: string
+  phase?: string
+  childId: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+}
+
+export interface WorkflowCardState {
+  runId: string
+  name: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+  members: TranscriptWorkflowMember[]
 }
 
 export type TranscriptRowKind =
@@ -73,6 +114,7 @@ export type TranscriptRowKind =
   | 'assistant'
   | 'reasoning'
   | 'tool'
+  | 'workflow'
   | 'notice'
   | 'interrupt'
 
@@ -81,10 +123,16 @@ export interface TranscriptRow {
   id: number
   kind: TranscriptRowKind
   text: string
+  /** Durable image references loaded lazily through the Host attachment store. */
+  images?: ImageAttachmentWire[]
+  /** Successful files created/modified in the row's completed turn. */
+  deliverables?: string[]
   /** True while an assistant/reasoning row is still streaming chunks. */
   streaming?: boolean
   /** Present on `tool` rows. */
   tool?: ToolCardState
+  /** Present on durable top-level workflow rows. */
+  workflow?: WorkflowCardState
   /** Source session-event seq (log-derived rows). */
   seq?: number
   /** Event wall-clock time (ms). */
@@ -114,6 +162,10 @@ export interface TranscriptState {
   working: boolean
   metrics: TranscriptMetrics
   title?: string
+  todos: TranscriptTodo[]
+  goal?: TranscriptGoal
+  planMode: boolean
+  permission: TranscriptPermission
   /** Last turn-level error message, if the most recent turn errored. */
   error?: string
 
@@ -126,6 +178,13 @@ export interface TranscriptState {
   _reasoning?: TranscriptRow
   /** callId → open tool row. */
   _toolCards: Map<string, TranscriptRow>
+  /** callId → row, retained after settlement for late presentation frames. */
+  _toolRows: Map<string, TranscriptRow>
+  /** Successful mutation paths in the current turn, first-seen and deduped. */
+  _turnProduced: string[]
+  _turnLastAssistant?: TranscriptRow
+  /** Durable workflow run id → transcript row. */
+  _workflows: Map<string, TranscriptRow>
   /** Deduplicate the usage chunk + settled message pair (same turn/step). */
   _usageSeen: Set<string>
   /** TPS folding: generation-time segments exclude reasoning/tool/approval. */
@@ -151,11 +210,19 @@ export function createTranscriptState(): TranscriptState {
       tpsStatus: 'idle',
     },
     title: undefined,
+    todos: [],
+    goal: undefined,
+    planMode: false,
+    permission: {},
     error: undefined,
     _nextId: 1,
     _streaming: undefined,
     _reasoning: undefined,
     _toolCards: new Map(),
+    _toolRows: new Map(),
+    _turnProduced: [],
+    _turnLastAssistant: undefined,
+    _workflows: new Map(),
     _usageSeen: new Set(),
     _tps: {
       turnOutputTokens: 0,
@@ -181,6 +248,30 @@ function textOf(content: unknown): string {
     }
   }
   return out
+}
+
+function imagesOf(content: unknown): ImageAttachmentWire[] {
+  if (!Array.isArray(content)) return []
+  return content.flatMap((block): ImageAttachmentWire[] => {
+    if (block === null || typeof block !== 'object' || (block as { type?: unknown }).type !== 'image') return []
+    const attachment = (block as { attachment?: Record<string, unknown> }).attachment
+    if (
+      attachment === undefined ||
+      typeof attachment.attachmentId !== 'string' ||
+      (attachment.mediaType !== 'image/png' && attachment.mediaType !== 'image/jpeg' && attachment.mediaType !== 'image/webp' && attachment.mediaType !== 'image/gif') ||
+      typeof attachment.bytes !== 'number' ||
+      typeof attachment.width !== 'number' ||
+      typeof attachment.height !== 'number'
+    ) return []
+    return [{
+      attachmentId: attachment.attachmentId,
+      mediaType: attachment.mediaType,
+      bytes: attachment.bytes,
+      width: attachment.width,
+      height: attachment.height,
+      ...(typeof attachment.name === 'string' ? { name: attachment.name } : {}),
+    }]
+  })
 }
 
 function preview(text: string, max: number): string {
@@ -330,7 +421,8 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       const source = data.source as { kind?: unknown } | undefined
       if (source !== undefined && source.kind !== undefined && source.kind !== 'user') break
       const text = textOf(data.content)
-      if (text !== '') pushRow(state, { kind: 'user', text, seq, time })
+      const images = imagesOf(data.content)
+      if (text !== '' || images.length > 0) pushRow(state, { kind: 'user', text, ...(images.length > 0 ? { images } : {}), seq, time })
       break
     }
 
@@ -370,7 +462,10 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       row.time = time
       const text = textOf(message?.content)
       if (text !== '') row.text = text
+      const images = imagesOf(message?.content)
+      if (images.length > 0) row.images = images
       row.streaming = false
+      state._turnLastAssistant = row
       state._streaming = undefined
       // Seal the step's reasoning row (one per step; UI folds at turn end).
       if (state._reasoning !== undefined) {
@@ -403,6 +498,7 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
         status: 'running',
       }
       if (callId !== '') state._toolCards.set(callId, row)
+      if (callId !== '') state._toolRows.set(callId, row)
       break
     }
 
@@ -414,16 +510,25 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       const row = typeof callId === 'string' ? state._toolCards.get(callId) : undefined
       if (row === undefined || row.tool === undefined) break
       const failure = data.error as { name?: unknown; code?: unknown } | undefined
-      if (failure !== undefined) {
+      const block = Array.isArray(message?.content) ? message?.content[0] : undefined
+      const inner = (block as { content?: unknown } | undefined)?.content
+      const result = textOf(inner)
+      if (failure !== undefined || (block as { isError?: unknown } | undefined)?.isError === true) {
         row.tool.status = 'error'
-        row.tool.errorText = `${String(failure.name ?? 'error')}: ${String(failure.code ?? '')}`
+        row.tool.errorText = failure !== undefined
+          ? `${String(failure.name ?? 'error')}: ${String(failure.code ?? '')}`
+          : result || 'tool failed'
       } else {
         row.tool.status = 'ok'
-        const block = Array.isArray(message?.content) ? message?.content[0] : undefined
-        const inner = (block as { content?: unknown } | undefined)?.content
-        const result = textOf(inner)
         row.tool.resultFull = result !== '' ? result : undefined
         row.tool.resultText = result !== '' ? preview(result, RESULT_PREVIEW_LIMIT) : undefined
+        const view = row.tool.presentation
+        const produced = view?.card === 'diff' || (view?.card === 'generic' && view.kind === 'edit')
+          ? (view.locations ?? []).map((location) => location.path)
+          : []
+        for (const path of produced) {
+          if (!state._turnProduced.includes(path)) state._turnProduced.push(path)
+        }
       }
       if (typeof callId === 'string') state._toolCards.delete(callId)
       break
@@ -437,6 +542,8 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       state._tps.segmentStart = undefined
       state._tps.lastTextTime = undefined
       state.metrics.tpsStatus = 'streaming'
+      state._turnProduced = []
+      state._turnLastAssistant = undefined
       // Current-context composition is unknown until this request's usage
       // arrives; the window may already be known from request/context.
       state.metrics.context = {
@@ -456,6 +563,16 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
         | { kind?: unknown; error?: { message?: unknown } }
         | undefined
       const kind = reason?.kind
+      for (const row of state._workflows.values()) {
+        if (row.workflow?.status !== 'running') continue
+        row.workflow.status = 'interrupted'
+        for (const member of row.workflow.members) {
+          if (member.status === 'running') member.status = 'interrupted'
+        }
+      }
+      if (kind === 'completed' && state._turnProduced.length > 0 && state._turnLastAssistant !== undefined) {
+        state._turnLastAssistant.deliverables = [...state._turnProduced]
+      }
       if (reason !== undefined && reason !== null) {
         if (kind === 'error') {
           const message = reason.error?.message
@@ -535,8 +652,142 @@ export function applyTranscriptEvent(state: TranscriptState, wire: SessionEventW
       break
     }
 
+    case 'todo/write': {
+      if (!Array.isArray(data.todos)) break
+      state.todos = data.todos.flatMap((item): TranscriptTodo[] => {
+        if (item === null || typeof item !== 'object') return []
+        const content = (item as { content?: unknown }).content
+        const status = (item as { status?: unknown }).status
+        if (
+          typeof content !== 'string' ||
+          (status !== 'pending' && status !== 'in_progress' && status !== 'completed')
+        ) return []
+        return [{ content, status }]
+      })
+      break
+    }
+
+    case 'goal/change': {
+      if (data.operation === 'clear') {
+        state.goal = undefined
+        break
+      }
+      const goal = data.goal as Record<string, unknown> | undefined
+      const blockedReason = goal?.blockedReason as Record<string, unknown> | undefined
+      if (
+        goal === undefined ||
+        typeof goal.id !== 'string' ||
+        typeof goal.revision !== 'number' ||
+        typeof goal.objective !== 'string' ||
+        (goal.phase !== 'active' && goal.phase !== 'paused' && goal.phase !== 'blocked' && goal.phase !== 'complete') ||
+        typeof goal.maxGoalRounds !== 'number'
+      ) break
+      state.goal = {
+        id: goal.id,
+        revision: goal.revision,
+        objective: goal.objective,
+        phase: goal.phase,
+        maxGoalRounds: goal.maxGoalRounds,
+        roundsStarted: typeof data.roundsStarted === 'number' ? data.roundsStarted : 0,
+        ...(blockedReason !== undefined && typeof blockedReason.code === 'string' && typeof blockedReason.message === 'string'
+          ? { blockedReason: { code: blockedReason.code, message: blockedReason.message } }
+          : {}),
+      }
+      break
+    }
+
+    case 'plan/mode': {
+      if (typeof data.active === 'boolean') state.planMode = data.active
+      break
+    }
+
+    case 'permission/preset': {
+      if (typeof data.preset === 'string') state.permission.preset = data.preset
+      break
+    }
+
+    case 'sandbox/mode': {
+      if (typeof data.mode === 'string') state.permission.sandbox = data.mode
+      break
+    }
+
+    case 'approval/policy': {
+      if (typeof data.policy === 'string') state.permission.approval = data.policy
+      break
+    }
+
+    case 'tool-workflow/run-start': {
+      if (typeof data.runId !== 'string' || typeof data.name !== 'string') break
+      const row = pushRow(state, { kind: 'workflow', text: '', seq, time })
+      row.workflow = { runId: data.runId, name: data.name, status: 'running', members: [] }
+      state._workflows.set(data.runId, row)
+      break
+    }
+
+    case 'tool-workflow/agent-start': {
+      if (typeof data.runId !== 'string' || typeof data.seq !== 'number' || typeof data.label !== 'string' || typeof data.childId !== 'string') break
+      const workflow = state._workflows.get(data.runId)?.workflow
+      if (workflow === undefined) break
+      workflow.members.push({
+        seq: data.seq,
+        label: data.label,
+        ...(typeof data.phase === 'string' ? { phase: data.phase } : {}),
+        childId: data.childId,
+        status: 'running',
+      })
+      break
+    }
+
+    case 'tool-workflow/agent-end': {
+      if (typeof data.runId !== 'string' || typeof data.seq !== 'number') break
+      const member = state._workflows.get(data.runId)?.workflow?.members.find((item) => item.seq === data.seq)
+      if (member === undefined) break
+      if (data.outcome === 'completed' || data.outcome === 'failed' || data.outcome === 'cancelled') member.status = data.outcome
+      break
+    }
+
+    case 'tool-workflow/run-end': {
+      if (typeof data.runId !== 'string') break
+      const workflow = state._workflows.get(data.runId)?.workflow
+      if (workflow === undefined) break
+      workflow.status = data.stopReason === 'completed' ? 'completed' : data.stopReason === 'cancelled' ? 'cancelled' : 'failed'
+      for (const member of workflow.members) {
+        if (member.status === 'running') member.status = workflow.status === 'cancelled' ? 'cancelled' : 'interrupted'
+      }
+      break
+    }
+
     default:
       break
+  }
+}
+
+/** Apply the official tool definition's replayable presentation projection.
+ * It is transported separately so `session/event` remains the exact durable
+ * artifact. Result views merge over the call view because result-time diff
+ * presentations intentionally omit follow-along `locations`. */
+export function applyToolPresentation(
+  state: TranscriptState,
+  callId: string,
+  phase: 'call' | 'result',
+  view: ToolPresentationWire,
+): void {
+  const row = state._toolRows.get(callId)
+  if (row?.tool === undefined) return
+  if (phase === 'call' || row.tool.presentation === undefined) {
+    row.tool.presentation = view
+    return
+  }
+  const previous = row.tool.presentation
+  row.tool.presentation = {
+    ...previous,
+    ...view,
+    ...(view.locations === undefined && previous.locations !== undefined
+      ? { locations: previous.locations }
+      : {}),
+    ...(view.diffs === undefined && previous.diffs !== undefined
+      ? { diffs: previous.diffs }
+      : {}),
   }
 }
 

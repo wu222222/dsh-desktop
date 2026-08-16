@@ -24,6 +24,29 @@ app.whenReady().then(() => {
     win.webContents.send('dsh-cc:host', { v: 1, type: 'hello', pid: 3210, nodeVersion: process.version, electron: true, sessionsRoot: '', dshHome: '' })
     win.webContents.send('dsh-cc:host', { v: 1, type: 'session/attached', sessionId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', resumed: false, cwd: 'F:\\vibeprojects\\dsh-desktop' })
     win.webContents.send('dsh-cc:host', { v: 1, type: 'model/changed', sessionId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+    win.webContents.send('dsh-cc:host', { v: 1, type: 'permission/state', sessionId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', current: 'workspace-write', options: [
+      { value: 'read-only', name: 'Read only' }, { value: 'workspace-write', name: 'Workspace write' }, { value: 'danger-full-access', name: 'Full access' },
+    ] })
+    win.webContents.send('dsh-cc:host', { v: 1, type: 'jobs/listed', sessionId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', items: [
+      { id: 'bash-1', kind: 'bash', label: 'npm run test', status: 'running', startedAt: Date.now() - 8200 },
+    ] })
+    win.webContents.send('dsh-cc:host', { v: 1, type: 'subagents/listed', sessionId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', items: [
+      { id: 'reviewer-1', parentId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', depth: 1, kind: 'child', activity: 'running', mode: 'continuable', label: 'UI Reviewer', hasChildren: false },
+    ] })
+    const sendEvent = (event) => win.webContents.send('dsh-cc:host', { v: 1, type: 'session/event', sessionId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', event })
+    sendEvent({ type: 'todo/write', seq: 1, data: { todos: [
+      { content: '审计官方 Harness 能力', status: 'completed' },
+      { content: '补齐 Desktop 高价值交互', status: 'in_progress' },
+      { content: '完成全量回归', status: 'pending' },
+    ] } })
+    sendEvent({ type: 'goal/change', seq: 2, data: { operation: 'create', roundsStarted: 3, goal: { id: 'goal-1', revision: 1, objective: '补齐 Desktop 与 ds-harness 的关键差距', phase: 'active', maxGoalRounds: 12 } } })
+    sendEvent({ type: 'turn/start', seq: 3, data: { turn: 1 } })
+    sendEvent({ type: 'user/message', seq: 4, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '把缺少的官方能力接到桌面端，并保持界面简洁。' }] } })
+    sendEvent({ type: 'tool/call', seq: 5, data: { turn: 1, step: 1, callId: 'edit-1', name: 'write', arguments: '{"path":"packages/desktop/src/ui/App.tsx"}' } })
+    win.webContents.send('dsh-cc:host', { v: 1, type: 'tool/presentation', sessionId: '8b7dd61f-7b21-43ad-a77d-33b903ca2f77', seq: 5, callId: 'edit-1', for: 'call', view: { card: 'diff', title: '更新桌面工作区', locations: [{ path: 'packages/desktop/src/ui/App.tsx' }], diffs: [{ path: 'packages/desktop/src/ui/App.tsx', oldText: '', newText: '/* Harness parity surfaces */' }] } })
+    sendEvent({ type: 'tool/result', seq: 6, data: { turn: 1, step: 1, message: { source: { callId: 'edit-1' }, content: [{ isError: false, content: [{ type: 'text', text: 'updated' }] }] } } })
+    sendEvent({ type: 'assistant/message', seq: 7, data: { turn: 1, step: 2, message: { content: [{ type: 'text', text: '已接通官方命令、工作上下文与交付文件，并保持服务商入口为轻量二级面板。' }] } } })
+    sendEvent({ type: 'turn/end', seq: 8, data: { turn: 1, reason: { kind: 'completed' } } })
     win.webContents.send('dsh-cc:host', {
       v: 1, type: 'sessions/listed', requestId: 'visual', total: 5, offset: 0, limit: 20,
       items: [
@@ -48,6 +71,16 @@ app.whenReady().then(() => {
       ],
     })
     await new Promise((resolve) => setTimeout(resolve, 800))
+    const parityReport = await win.webContents.executeJavaScript(`(() => ({
+      goal: !!document.querySelector('.goal-card'),
+      todo: !!document.querySelector('.todo-card'),
+      deliverables: document.querySelectorAll('.produced-files button').length,
+      activity: document.querySelectorAll('.harness-activity > button').length,
+      workspace: !!document.querySelector('.workspace-btn'),
+    }))()`)
+    console.log('[visual] harness parity:', JSON.stringify(parityReport))
+    win.showInactive()
+    await new Promise((resolve) => setTimeout(resolve, 300))
     const image = await win.webContents.capturePage()
     const { writeFile } = await import('node:fs/promises')
     await writeFile(output, image.toPNG())
@@ -81,7 +114,8 @@ app.whenReady().then(() => {
     console.log(output)
     console.log(pickerOutput)
     console.log(providersOutput)
-    const ok = report.popover && report.models === 4 && report.groups === 2 && report.oldCards === 0 && report.topbarPicker === 0 && !report.dormantVisible &&
+    const ok = parityReport.goal && parityReport.todo && parityReport.deliverables === 1 && parityReport.activity === 2 && parityReport.workspace &&
+      report.popover && report.models === 4 && report.groups === 2 && report.oldCards === 0 && report.topbarPicker === 0 && !report.dormantVisible &&
       managerReport.title === '服务商' && managerReport.rows === 2 && managerReport.addActions === 1 && managerReport.forms === 0 && !managerReport.dormantVisible
     app.exit(ok ? 0 : 1)
   })

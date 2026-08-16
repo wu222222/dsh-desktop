@@ -3,8 +3,10 @@
 Claude Code 级 **DeepSeek Harness 桌面客户端**。本仓库是独立 Desktop 产品，运行时只依赖
 [DeepSeek Harness 官方包](https://github.com/deepseek-ai/deepseek-harness)，不修改或打包任何第三方 TUI 仓库。
 
-> 状态：核心桌面链路、问卷、会话锁、命令、回溯、指标、托盘、统一会话导航和多服务商模型配置均已接通。
+> 状态：核心桌面链路、问卷、会话锁、命令、回溯、指标、托盘、统一会话导航、多服务商模型、
+> 官方工作上下文、图片附件、交付文件与 Agent/Workflow 活动视图均已接通。
 > 定位与完整路线图见本仓库 `docs/desktop-plan.md`。
+> 与官方 Web 的逐项差距及取舍见 `docs/harness-parity.md`。
 > 差异化：不做官方 Web UI 的壳 —— 目标是全生态唯一的 CC 级交互桌面端。
 
 ## 架构（M0→M2 形态）
@@ -17,7 +19,8 @@ Electron App
 │                      + Desktop-only 会话锁（attach/resume 前按 sessionId 加锁）
 └─ Renderer            Vite + React 19（src/ui → dist/renderer）：Markdown 流式、
                        思考折叠、工具卡片、问卷面板、锁占用提示、统一会话导航、
-                       DSH Web 只读预览、轻量模型选择、斜杠命令、上下文/TPS
+                       DSH Web 只读预览、轻量模型选择、官方命令/Goal/Plan/Permission/Todo、
+                       图片附件、交付文件、Jobs/Subagents/Workflow、上下文/TPS
 
 三包结构（pnpm workspaces）：
 packages/core      @dsh-cc/core     bridge 协议 + transcript reducer + 命令注册表（唯一真源）
@@ -48,6 +51,17 @@ SQLite schema。按 `sessionId` 建立，记录 PID/instance/时间戳并定期�
 
 **斜杠命令**：命令注册表在 `packages/core/src/commands.ts`，同时驱动解析、`/help`
 输出和渲染层菜单。命令经 `command/run` 走 Host 执行器，**不会作为普通用户消息发给模型**。
+菜单还会合并当前 Agent 的官方 `ctx.commands.list()` 目录；`/goal`、`/plan`、`/permission`、
+`/feedback` 等由 `ctx.commands.execute()` 执行，不在 Desktop 复制业务逻辑。
+
+**附件与交付文件**：图片草稿支持粘贴、拖放和选择文件，Host 先通过官方 attachment service
+校验并内容寻址保存，Session 日志只记录 `sha256:` 引用。工具卡使用官方
+`presentCall/presentResult` render intent；完成回合只把成功的 edit/diff `locations` 列为交付文件。
+原生打开由 Electron Main 执行，Renderer 只能请求当前会话成功 mutation 的精确白名单路径。
+
+**工作区**：顶栏可通过 Electron 原生目录对话框选择目录；Host 校验绝对目录后先创建并锁定
+带该 immutable `SessionHeader.cwd` 的新会话，成功 attach 后才释放旧会话锁。取消、非法目录或
+创建失败都保持原会话在线。
 
 | 命令 | 语义 |
 |---|---|
@@ -116,6 +130,11 @@ npm run probe:lock-ui      # 无窗口：session/locked 渲染层提示 + 输入
 npm run probe:command-registry # 无窗口：命令注册表解析/帮助/菜单匹配
 npm run probe:command-host     # 无窗口：/new /resume /model /help 真 Host 执行
 npm run probe:command-ui       # 无窗口：斜杠菜单渲染 + 命令不进模型
+npm run probe:attachment-host  # 无窗口：官方图片持久化 + 日志引用/授权回读
+npm run probe:attachment-ui    # 无窗口：图片草稿 + 历史懒加载/灯箱
+npm run probe:deliverables     # 无窗口：官方工具展示 + 成功编辑交付文件
+npm run probe:native-session-state # 无窗口：原生打开白名单 + 会话 JSON 导出
+npm run probe:workflow-reducer # 无窗口：Workflow run/phase/member 持久化重建
 npm run probe:session-sidebar-host # 无窗口：会话列表分页/搜索 + 锁冲突下切换保持当前
 npm run probe:session-sidebar-ui   # 无窗口：侧栏渲染 + 行点击复用 /resume
 npm run probe:web-provider-host    # 无窗口：DSH Web 只读预览 + 服务商配置/模型切换

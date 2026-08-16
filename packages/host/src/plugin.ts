@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { Context as CordisContext, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import {
@@ -15,17 +16,28 @@ import JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { AttachmentId, type ImageAttachmentRef, type ImageMediaType, type SaveImageAttachment } from '@deepseek-ai/dsh-attachment'
 import UserQuestionService from '@deepseek-ai/dsh-user-questions'
 import * as toolAskUser from '@deepseek-ai/dsh-tool-ask-user'
 import type {} from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-commands'
+import type {} from '@deepseek-ai/dsh-permission-presets'
+import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-jobs'
+import type {} from '@deepseek-ai/dsh-subagent'
 import {
+  COMMAND_SPECS,
   coalesceReplayedEvents,
   helpText,
   parseSlashCommand,
   toWireEvent,
+  type HarnessCommandWire,
+  type ImageDraftWire,
+  type PermissionPresetWire,
   type ProviderDraftWire,
   type ProviderListItemWire,
   type SessionEventWire,
+  type ToolPresentationWire,
 } from '@dsh-cc/core'
 import { getBridge } from './bridge-slot.js'
 import { QuestionBridge } from './questions.js'
@@ -33,7 +45,47 @@ import { findRewindBoundary } from './rewind.js'
 import { SessionLockManager, type SessionLockHandle, type SessionLockOwner } from './session-lock.js'
 
 export const name = 'cc-desktop-host'
-export const inject = ['agents', 'llm', 'sessionQuery', 'settings', 'credentials']
+export const inject = ['agents', 'llm', 'sessionQuery', 'settings', 'credentials', 'commands', 'attachments', 'tools', 'jobs', 'subagents']
+
+const TOOL_CARDS = new Set(['generic', 'terminal', 'diff', 'search', 'read', 'web'])
+const TOOL_KINDS = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'fetch', 'other'])
+
+/** Narrow an official tool presentation to the stable Desktop wire surface. */
+function toToolPresentationWire(view: ToolCallView | ToolResultView | undefined): ToolPresentationWire | undefined {
+  if (view === undefined || !TOOL_CARDS.has(view.card)) return undefined
+  const record = view as unknown as Record<string, unknown>
+  const locations = Array.isArray(record.locations)
+    ? record.locations.flatMap((item): { path: string; line?: number }[] => {
+        if (item === null || typeof item !== 'object' || typeof (item as { path?: unknown }).path !== 'string') return []
+        const line = (item as { line?: unknown }).line
+        return [{ path: (item as { path: string }).path, ...(typeof line === 'number' ? { line } : {}) }]
+      })
+    : undefined
+  const diffs = Array.isArray(record.diffs)
+    ? record.diffs.flatMap((item): { path: string; oldText: string | null; newText: string }[] => {
+        if (item === null || typeof item !== 'object') return []
+        const diff = item as { path?: unknown; oldText?: unknown; newText?: unknown }
+        if (
+          typeof diff.path !== 'string' ||
+          (diff.oldText !== null && typeof diff.oldText !== 'string') ||
+          typeof diff.newText !== 'string'
+        ) return []
+        return [{ path: diff.path, oldText: diff.oldText, newText: diff.newText }]
+      })
+    : undefined
+  return {
+    card: view.card,
+    ...(typeof record.title === 'string' ? { title: record.title } : {}),
+    ...(typeof record.kind === 'string' && TOOL_KINDS.has(record.kind)
+      ? { kind: record.kind as ToolPresentationWire['kind'] }
+      : {}),
+    ...(locations !== undefined ? { locations } : {}),
+    ...(diffs !== undefined ? { diffs } : {}),
+    ...(typeof record.output === 'string' ? { output: record.output } : {}),
+    ...(typeof record.exitCode === 'number' ? { exitCode: record.exitCode } : {}),
+    ...(typeof record.signal === 'string' ? { signal: record.signal } : {}),
+  }
+}
 
 /** DSH compaction service seam (service-definition surface only). */
 interface CompactionService {
@@ -93,9 +145,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   let currentSessionId: string | undefined
   let currentLock: SessionLockHandle | undefined
   let currentHandle: AgentHandle | undefined
+  let currentCwd: string | undefined
   let attaching: Promise<boolean> | undefined
   let commandBusy = false
+  let sendBusy = false
   let disposeModelSelection: (() => void) | undefined
+  const toolCalls = new Map<string, { name: string; args: unknown }>()
 
   /** Mutable official model selection: switches take effect on the next step
    * only; existing persisted messages are untouched. */
@@ -121,6 +176,106 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     bridge.emit({ v: 1, type: 'command/result', requestId, command, status, message, detail })
   }
 
+  const desktopCommandIds = new Set<string>(COMMAND_SPECS.map((spec) => spec.id))
+
+  /** Publish the official per-Agent command directory and permission presets.
+   * Desktop-local commands stay owned by core; duplicate official names are
+   * hidden so one menu row always maps to one executor. */
+  const emitHarnessControls = (): void => {
+    const agent = currentAgent
+    const sessionId = currentSessionId
+    if (agent === undefined || sessionId === undefined) return
+    const items: HarnessCommandWire[] = ctx.commands.list(agent)
+      .filter((item) => !desktopCommandIds.has(item.name))
+      .map((item) => ({
+        name: item.name,
+        description: item.description,
+        ...(item.input?.hint !== undefined ? { inputHint: item.input.hint } : {}),
+      }))
+    bridge.emit({ v: 1, type: 'commands/listed', sessionId, items })
+
+    const permissionPresets = ctx.get('permissionPresets')
+    if (permissionPresets !== undefined) {
+      const current = permissionPresets.current(agent.session.events)
+      const options: PermissionPresetWire[] = permissionPresets.names.map((value) => {
+        const option = permissionPresets.optionOf(value)
+        return {
+          value,
+          name: option.name,
+          ...(option.description !== undefined ? { description: option.description } : {}),
+        }
+      })
+      bridge.emit({ v: 1, type: 'permission/state', sessionId, current, options })
+    }
+  }
+
+  const emitJobs = (): void => {
+    const agent = currentAgent
+    const sessionId = currentSessionId
+    if (agent === undefined || sessionId === undefined) return
+    bridge.emit({
+      v: 1,
+      type: 'jobs/listed',
+      sessionId,
+      items: ctx.jobs.list(agent).map((job) => ({
+        id: String(job.id),
+        kind: String(job.kind),
+        label: job.label,
+        status: job.status,
+        ...(job.detail !== undefined ? { detail: job.detail } : {}),
+        startedAt: job.startedAt,
+        ...(job.finishedAt !== undefined ? { finishedAt: job.finishedAt } : {}),
+      })),
+    })
+  }
+
+  let subagentRefreshGeneration = 0
+  const emitSubagents = async (): Promise<void> => {
+    const sessionId = currentSessionId
+    if (sessionId === undefined) return
+    const generation = ++subagentRefreshGeneration
+    try {
+      const entries = await ctx.subagents.listDescendants(SessionId(sessionId), AbortSignal.timeout(30_000))
+      if (generation !== subagentRefreshGeneration || currentSessionId !== sessionId) return
+      bridge.emit({
+        v: 1,
+        type: 'subagents/listed',
+        sessionId,
+        items: entries.map((entry) => entry.kind === 'child'
+          ? {
+              id: String(entry.id),
+              parentId: String(entry.parentId),
+              depth: entry.depth,
+              kind: entry.kind,
+              activity: entry.activity,
+              mode: entry.mode,
+              ...(entry.label !== undefined ? { label: entry.label } : {}),
+              hasChildren: entry.hasChildren,
+            }
+          : {
+              id: String(entry.id),
+              parentId: String(entry.parentId),
+              depth: entry.depth,
+              kind: entry.kind,
+              reason: entry.reason,
+            }),
+      })
+    } catch (error) {
+      if (generation !== subagentRefreshGeneration || currentSessionId !== sessionId) return
+      bridge.emit({
+        v: 1,
+        type: 'subagents/list-error',
+        sessionId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const emitHarnessActivity = (): void => {
+    emitJobs()
+    void emitSubagents()
+  }
+
   const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh-cc-desktop')
   const locks = new SessionLockManager({
     dshHome,
@@ -128,6 +283,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       currentAgent = undefined
       currentSessionId = undefined
       currentHandle = undefined
+      currentCwd = undefined
       disposeModelSelection?.()
       disposeModelSelection = undefined
       emitLocked(sessionId)
@@ -153,7 +309,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
-  const meta = { cwd: config.cwd ?? process.cwd() }
+  const defaultCwd = config.cwd ?? process.cwd()
   const agentOptions = { provider: config.provider, model: config.model }
   const requestedSessionId =
     config.sessionId !== undefined && config.sessionId !== '' ? config.sessionId : undefined
@@ -169,10 +325,64 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   const forward = (event: unknown): void => {
     const sessionId = currentSessionId
-    if (sessionId === undefined) return
+    const agent = currentAgent
+    if (sessionId === undefined || agent === undefined) return
     const wire = toWireEvent(event)
     if (wire !== undefined) {
       bridge.emit({ v: 1, type: 'session/event', sessionId, event: wire })
+      const data = (wire.data ?? {}) as Record<string, unknown>
+      const seq = typeof wire.seq === 'number' ? wire.seq : -1
+      if (wire.type === 'tool/call') {
+        const callId = typeof data.callId === 'string' ? data.callId : ''
+        const name = typeof data.name === 'string' ? data.name : ''
+        let args: unknown = data.arguments
+        if (typeof data.arguments === 'string') {
+          try {
+            args = JSON.parse(data.arguments)
+          } catch {
+            // The generic card still shows the exact raw argument string.
+          }
+        }
+        if (callId !== '' && name !== '') {
+          toolCalls.set(callId, { name, args })
+          const definition = ctx.tools.get(name, agent)
+          let projected: ToolCallView | undefined
+          try {
+            projected = definition?.presentCall?.(args)
+          } catch (error) {
+            ctx.logger.warn(`cc-desktop: ${name} presentCall failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+          projected ??= { card: 'generic' as const, title: name }
+          const view = toToolPresentationWire(projected)
+          if (view !== undefined) {
+            bridge.emit({ v: 1, type: 'tool/presentation', sessionId, seq, callId, for: 'call', view })
+          }
+        }
+      } else if (wire.type === 'tool/result') {
+        const message = data.message as { source?: { callId?: unknown }; content?: unknown } | undefined
+        const callId = typeof message?.source?.callId === 'string' ? message.source.callId : ''
+        const call = toolCalls.get(callId)
+        if (call !== undefined) {
+          const block = Array.isArray(message?.content) ? message.content[0] : undefined
+          const resultBlock = block as { content?: unknown; isError?: unknown } | undefined
+          const definition = ctx.tools.get(call.name, agent)
+          let projected: ToolResultView | undefined
+          try {
+            projected = definition?.presentResult?.(call.args, {
+              content: Array.isArray(resultBlock?.content) ? resultBlock.content : [],
+              isError: resultBlock?.isError === true || data.error !== undefined,
+              ...(data.meta !== undefined ? { meta: data.meta as never } : {}),
+            })
+          } catch (error) {
+            ctx.logger.warn(`cc-desktop: ${call.name} presentResult failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+          const view = toToolPresentationWire(projected)
+          if (view !== undefined) {
+            bridge.emit({ v: 1, type: 'tool/presentation', sessionId, seq, callId, for: 'result', view })
+          }
+          toolCalls.delete(callId)
+        }
+      }
     }
   }
 
@@ -180,7 +390,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.on('session/event', (session: unknown, event: unknown) => {
     if (currentAgent === undefined || session !== currentAgent.session) return
     forward(event)
+    const wire = toWireEvent(event)
+    if (
+      wire?.type === 'permission/preset' ||
+      wire?.type === 'sandbox/mode' ||
+      wire?.type === 'approval/policy'
+    ) queueMicrotask(emitHarnessControls)
   })
+  ctx.on('commands/change', () => queueMicrotask(emitHarnessControls))
+  ctx.effect(() => ctx.jobs.onJobsChanged((owner) => {
+    if (owner === undefined || owner === currentAgent) queueMicrotask(emitJobs)
+  }), 'cc-desktop: jobs mirror')
+  ctx.on('subagent/start', () => { void emitSubagents() })
+  ctx.on('subagent/end', () => { void emitSubagents() })
   ctx.on('agent/status', ({ agent: subject, status }: { agent: Agent; status: string }) => {
     if (currentAgent === undefined || subject !== currentAgent || currentSessionId === undefined) return
     bridge.emit({ v: 1, type: 'agent/status', sessionId: currentSessionId, status })
@@ -194,6 +416,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     currentAgent = undefined
     currentSessionId = undefined
     currentHandle = undefined
+    currentCwd = undefined
     disposeModelSelection?.()
     disposeModelSelection = undefined
     if (agent !== undefined) {
@@ -228,6 +451,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     handle?: AgentHandle
     lock: SessionLockHandle
     sessionId: string
+    cwd: string
     resumed: boolean
     provider: string
     model: string
@@ -250,14 +474,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     currentHandle = next.handle
     currentLock = next.lock
     currentSessionId = next.sessionId
+    currentCwd = next.cwd
     disposeModelSelection = installed
     questionBridge.attach(next.sessionId)
+    toolCalls.clear()
     bridge.emit({
       v: 1,
       type: 'session/attached',
       sessionId: next.sessionId,
       resumed: next.resumed,
-      cwd: meta.cwd,
+      cwd: next.cwd,
     })
     for (const event of next.agent.session.events) forward(event)
     bridge.emit({
@@ -267,15 +493,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       provider: next.provider,
       model: next.model,
     })
+    emitHarnessControls()
+    emitHarnessActivity()
   }
 
   /** Create a fresh session under a newly acquired lock. The caller keeps
    * the current session untouched until switchTo() succeeds. */
-  const createFreshSession = async (): Promise<{
+  const createFreshSession = async (cwd = currentCwd ?? defaultCwd): Promise<{
     agent: Agent
     handle: AgentHandle
     lock: SessionLockHandle
     sessionId: string
+    cwd: string
     provider: string
     model: string
   }> => {
@@ -286,12 +515,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const acquired = locks.acquire(sessionId)
       if (!acquired.ok) continue
       try {
-        const created = await ctx.agents.create({ sessionId, meta, agentOptions: { provider, model } })
+        const created = await ctx.agents.create({ sessionId, meta: { cwd }, agentOptions: { provider, model } })
         return {
           agent: created.agent,
           handle: created,
           lock: acquired.handle,
           sessionId,
+          cwd,
           provider,
           model,
         }
@@ -376,18 +606,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         currentHandle = handle
         currentLock = lock
         currentSessionId = sessionId
+        currentCwd = agent.session.header.cwd ?? defaultCwd
         modelSelection.current = { provider, model }
         disposeModelSelection = installModelSelection(agent.ctx, modelSelection)
         questionBridge.attach(sessionId)
-        bridge.emit({ v: 1, type: 'session/attached', sessionId, resumed, cwd: meta.cwd })
+        toolCalls.clear()
+        bridge.emit({ v: 1, type: 'session/attached', sessionId, resumed, cwd: currentCwd })
         for (const event of agent.session.events) forward(event)
         bridge.emit({ v: 1, type: 'model/changed', sessionId, provider, model })
+        emitHarnessControls()
+        emitHarnessActivity()
         return true
       } catch (error) {
         releaseLock()
         currentAgent = undefined
         currentSessionId = undefined
         currentHandle = undefined
+        currentCwd = undefined
         const message = error instanceof Error ? error.message : String(error)
         bridge.emit({ v: 1, type: 'error', where: 'session-attach', message })
         return false
@@ -399,7 +634,34 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   // ── slash-command executor (the core registry is the single source) ──
+  const runHarnessCommand = async (
+    requestId: string,
+    text: string,
+    commandName: string,
+  ): Promise<boolean> => {
+    const agent = currentAgent
+    if (agent === undefined) {
+      emitCommandResult(requestId, commandName, 'error', '当前没有已连接的会话')
+      return true
+    }
+    const execution = await ctx.commands.execute(agent, text, AbortSignal.timeout(180_000))
+    if (execution === undefined) return false
+    const result = execution.result
+    emitCommandResult(
+      requestId,
+      commandName,
+      result.kind === 'success' ? 'ok' : 'error',
+      result.text ?? (result.kind === 'success' ? `/${commandName} 已完成` : `/${commandName} 失败`),
+    )
+    emitHarnessControls()
+    return true
+  }
+
   const runCommand = async (requestId: string, text: string): Promise<void> => {
+    if (sendBusy) {
+      emitCommandResult(requestId, 'command', 'error', '图片正在保存并提交，请稍候')
+      return
+    }
     if (commandBusy) {
       emitCommandResult(requestId, 'command', 'error', '另一条命令正在执行，请稍候')
       return
@@ -409,12 +671,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const parsed = parseSlashCommand(text)
       if (!parsed.ok) {
         if (parsed.reason === 'unknown') {
-          emitCommandResult(
-            requestId,
-            parsed.command,
-            'error',
-            `未知命令 /${parsed.command}。可用：${COMMAND_IDS_HELP}`,
-          )
+          try {
+            if (await runHarnessCommand(requestId, text, parsed.command)) return
+          } catch (error) {
+            emitCommandResult(
+              requestId,
+              parsed.command,
+              'error',
+              `Harness 命令 /${parsed.command} 执行失败`,
+              error instanceof Error ? error.message : String(error),
+            )
+            return
+          }
+          const harnessIds = currentAgent === undefined
+            ? []
+            : ctx.commands.list(currentAgent)
+              .filter((item) => !desktopCommandIds.has(item.name))
+              .map((item) => `/${item.name}`)
+          emitCommandResult(requestId, parsed.command, 'error', `未知命令 /${parsed.command}。可用：${[COMMAND_IDS_HELP, ...harnessIds].join(' ')}`)
         } else if (parsed.reason === 'missing-args') {
           emitCommandResult(requestId, parsed.spec.id, 'error', `缺少参数。用法：${parsed.spec.usage}`)
         } else if (parsed.reason === 'extra-args') {
@@ -482,6 +756,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               handle: resumed,
               lock: acquired.handle,
               sessionId: targetId,
+              cwd: resumed.agent.session.header.cwd ?? defaultCwd,
               resumed: true,
               provider,
               model,
@@ -624,7 +899,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             created = await ctx.agents.create({
               sessionId: branchId,
               meta: {
-                cwd: meta.cwd,
+                cwd: currentCwd ?? defaultCwd,
                 parentSession: SessionId(originalId),
                 seedLength: boundary.seed.length,
               },
@@ -652,6 +927,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
               handle: created,
               lock: acquired.handle,
               sessionId: branchId,
+              cwd: created.agent.session.header.cwd ?? currentCwd ?? defaultCwd,
               resumed: false,
               provider,
               model,
@@ -983,17 +1259,131 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  const decodeImageDraft = (draft: ImageDraftWire): SaveImageAttachment => {
+    if (draft.base64.length === 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(draft.base64)) {
+      throw new Error('图片数据不是有效的 base64')
+    }
+    const data = new Uint8Array(Buffer.from(draft.base64, 'base64'))
+    return {
+      data,
+      mediaType: draft.mediaType as ImageMediaType,
+      ...(draft.name !== undefined && draft.name !== '' ? { name: draft.name } : {}),
+    }
+  }
+
+  /** Validate the whole batch first, then persist every image before the user
+   * message becomes visible. This is the official attachment atomicity rule. */
+  const sendUserMessage = async (text: string, imageDrafts: readonly ImageDraftWire[]): Promise<void> => {
+    const agent = currentAgent
+    if (agent === undefined) {
+      bridge.emit({ v: 1, type: 'send/rejected', message: '当前没有可用会话' })
+      return
+    }
+    if (sendBusy) {
+      bridge.emit({ v: 1, type: 'send/rejected', message: '上一条带附件消息仍在保存，请稍候' })
+      return
+    }
+    sendBusy = true
+    try {
+      const normalized = text.trim()
+      if (normalized === '' && imageDrafts.length === 0) return
+      const limits = ctx.attachments.imageLimits
+      if (imageDrafts.length > limits.maxImagesPerMessage) {
+        throw new Error(`每条消息最多 ${limits.maxImagesPerMessage} 张图片`)
+      }
+      const inputs = imageDrafts.map(decodeImageDraft)
+      const totalBytes = inputs.reduce((sum, input) => sum + input.data.byteLength, 0)
+      if (totalBytes > limits.maxMessageImageBytes) {
+        throw new Error(`图片总大小超过 ${Math.floor(limits.maxMessageImageBytes / 1024 / 1024)} MB`)
+      }
+      for (const input of inputs) await ctx.attachments.validateImage(input)
+      const attachments: ImageAttachmentRef[] = []
+      for (const input of inputs) attachments.push(await ctx.attachments.saveImage(input))
+      if (currentAgent !== agent) throw new Error('保存图片期间会话已切换，请重新发送')
+      const content: Array<
+        { type: 'text'; text: string } |
+        { type: 'image'; attachment: ImageAttachmentRef }
+      > = []
+      if (normalized !== '') content.push({ type: 'text', text: normalized })
+      for (const attachment of attachments) content.push({ type: 'image', attachment })
+      agent.followup(createUserMessage({ content, source: { kind: 'user' } }))
+    } catch (error) {
+      bridge.emit({
+        v: 1,
+        type: 'send/rejected',
+        message: error instanceof Error ? error.message : String(error),
+      })
+    } finally {
+      sendBusy = false
+    }
+  }
+
+  const readAttachment = async (
+    requestId: string,
+    attachment: import('@dsh-cc/core').ImageAttachmentWire,
+  ): Promise<void> => {
+    try {
+      const ref: ImageAttachmentRef = {
+        ...attachment,
+        attachmentId: AttachmentId(attachment.attachmentId),
+      }
+      const stored = await ctx.attachments.readImage(ref, AbortSignal.timeout(30_000))
+      bridge.emit({
+        v: 1,
+        type: 'attachment/data',
+        requestId,
+        attachmentId: attachment.attachmentId,
+        mediaType: stored.ref.mediaType,
+        base64: Buffer.from(stored.data).toString('base64'),
+      })
+    } catch (error) {
+      bridge.emit({
+        v: 1,
+        type: 'attachment/read-error',
+        requestId,
+        attachmentId: attachment.attachmentId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const createWorkspaceSession = async (requestId: string, rawCwd: string): Promise<void> => {
+    if (sendBusy || commandBusy) {
+      emitCommandResult(requestId, 'workspace/new', 'error', '当前有消息或命令正在处理，请稍候')
+      return
+    }
+    commandBusy = true
+    let fresh: Awaited<ReturnType<typeof createFreshSession>> | undefined
+    try {
+      const cwd = rawCwd.trim()
+      if (!isAbsolute(cwd)) throw new Error('工作目录必须是绝对路径')
+      const canonical = resolve(cwd)
+      const info = await stat(canonical)
+      if (!info.isDirectory()) throw new Error('所选路径不是目录')
+      fresh = await createFreshSession(canonical)
+      await switchTo({ ...fresh, resumed: false })
+      emitCommandResult(requestId, 'workspace/new', 'ok', `已在 ${canonical} 创建新会话`)
+    } catch (error) {
+      if (fresh !== undefined && currentSessionId !== fresh.sessionId) {
+        fresh.lock.release()
+        try { await fresh.handle.dispose() } catch { /* expiry and host teardown remain the fallback */ }
+      }
+      emitCommandResult(
+        requestId,
+        'workspace/new',
+        'error',
+        '无法在所选工作目录创建会话，原会话保持不变',
+        error instanceof Error ? error.message : String(error),
+      )
+    } finally {
+      commandBusy = false
+    }
+  }
+
   bridge.onCommand((command) => {
     switch (command.type) {
       case 'send': {
-        if (currentAgent === undefined) return
-        const text = command.text.trim()
-        if (text === '') return
-        const message = createUserMessage({
-          content: [{ type: 'text', text }],
-          source: { kind: 'user' },
-        })
-        currentAgent.followup(message)
+        void sendUserMessage(command.text, command.images ?? [])
         break
       }
       case 'cancel':
@@ -1027,6 +1417,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         break
       case 'model/select':
         void selectModel(command.requestId, command.provider, command.model)
+        break
+      case 'attachment/read':
+        void readAttachment(command.requestId, command.attachment)
+        break
+      case 'workspace/new':
+        void createWorkspaceSession(command.requestId, command.cwd)
         break
       case 'shutdown':
         void ctx.root.fiber.dispose()

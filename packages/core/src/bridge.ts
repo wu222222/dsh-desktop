@@ -102,6 +102,92 @@ export interface ProviderDraftWire {
   apiKey?: string
 }
 
+/** One official Harness command advertised for the attached Agent. */
+export interface HarnessCommandWire {
+  name: string
+  description: string
+  inputHint?: string
+}
+
+/** One switchable permission preset from the official permission service. */
+export interface PermissionPresetWire {
+  value: string
+  name: string
+  description?: string
+}
+
+export type ImageMediaTypeWire = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+/** Renderer-owned image draft. Bytes cross the JSON bridge as base64 and are
+ * replaced by a durable Harness attachment reference before session append. */
+export interface ImageDraftWire {
+  mediaType: ImageMediaTypeWire
+  base64: string
+  name?: string
+}
+
+/** Content-addressed official attachment reference carried by session logs. */
+export interface ImageAttachmentWire {
+  attachmentId: string
+  mediaType: ImageMediaTypeWire
+  bytes: number
+  width: number
+  height: number
+  name?: string
+}
+
+/** Provider-neutral tool render intent projected by the official Harness tool
+ * definition. Desktop keeps this deliberately smaller than the browser view:
+ * it carries only the facts needed for truthful cards, diffs and file links. */
+export interface ToolLocationWire {
+  path: string
+  line?: number
+}
+
+export interface ToolDiffWire {
+  path: string
+  oldText: string | null
+  newText: string
+}
+
+export interface ToolPresentationWire {
+  card: 'generic' | 'terminal' | 'diff' | 'search' | 'read' | 'web'
+  title?: string
+  kind?: 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'other'
+  locations?: ToolLocationWire[]
+  diffs?: ToolDiffWire[]
+  output?: string
+  exitCode?: number
+  signal?: string
+}
+
+export interface JobWire {
+  id: string
+  kind: string
+  label: string
+  status: 'running' | 'stopping' | 'completed' | 'killed' | 'failed'
+  detail?: string
+  startedAt: number
+  finishedAt?: number
+}
+
+export type SubagentWire = {
+  id: string
+  parentId: string
+  depth: number
+  kind: 'child'
+  activity: 'running' | 'inactive'
+  mode: 'one-shot' | 'continuable'
+  label?: string
+  hasChildren: boolean
+} | {
+  id: string
+  parentId: string
+  depth: number
+  kind: 'diagnostic'
+  reason: 'corrupt' | 'unsupported' | 'unavailable'
+}
+
 /** Host → UI envelopes. */
 export type HostEvent =
   | {
@@ -125,6 +211,18 @@ export type HostEvent =
       events: SessionEventWire[]
     }
   | { v: 1; type: 'session/event'; sessionId: string; event: SessionEventWire }
+  | {
+      v: 1
+      type: 'tool/presentation'
+      sessionId: string
+      seq: number
+      callId: string
+      for: 'call' | 'result'
+      view: ToolPresentationWire
+    }
+  | { v: 1; type: 'jobs/listed'; sessionId: string; items: JobWire[] }
+  | { v: 1; type: 'subagents/listed'; sessionId: string; items: SubagentWire[] }
+  | { v: 1; type: 'subagents/list-error'; sessionId: string; message: string }
   | { v: 1; type: 'agent/status'; sessionId: string; status: string }
   | {
       v: 1
@@ -194,11 +292,40 @@ export type HostEvent =
       status: 'ok' | 'error'
       message: string
     }
+  | {
+      v: 1
+      type: 'commands/listed'
+      sessionId: string
+      items: HarnessCommandWire[]
+    }
+  | {
+      v: 1
+      type: 'permission/state'
+      sessionId: string
+      current: string
+      options: PermissionPresetWire[]
+    }
+  | {
+      v: 1
+      type: 'attachment/data'
+      requestId: string
+      attachmentId: string
+      mediaType: ImageMediaTypeWire
+      base64: string
+    }
+  | {
+      v: 1
+      type: 'attachment/read-error'
+      requestId: string
+      attachmentId: string
+      message: string
+    }
+  | { v: 1; type: 'send/rejected'; message: string }
   | { v: 1; type: 'error'; where: string; message: string; detail?: string }
 
 /** UI → Host commands (M0 surface; grows with the TUI command set in M3). */
 export type UiCommand =
-  | { v: 1; type: 'send'; text: string }
+  | { v: 1; type: 'send'; text: string; images?: ImageDraftWire[] }
   | { v: 1; type: 'cancel' }
   | {
       v: 1
@@ -222,6 +349,8 @@ export type UiCommand =
   | { v: 1; type: 'providers/list'; requestId: string }
   | { v: 1; type: 'provider/add'; requestId: string; draft: ProviderDraftWire }
   | { v: 1; type: 'model/select'; requestId: string; provider: string; model: string }
+  | { v: 1; type: 'attachment/read'; requestId: string; attachment: ImageAttachmentWire }
+  | { v: 1; type: 'workspace/new'; requestId: string; cwd: string }
   | { v: 1; type: 'shutdown' }
 
 /** Bidirectional transport seam. Implemented by the stdio JSON-lines bridge

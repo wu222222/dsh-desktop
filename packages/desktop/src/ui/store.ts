@@ -1,15 +1,22 @@
 import {
   appendNoticeRow,
+  applyToolPresentation,
   applyTranscriptEvent,
   createTranscriptState,
   foldTranscriptEvents,
 } from '@dsh-cc/core'
 import type {
+  HarnessCommandWire,
+  ImageAttachmentWire,
+  ImageDraftWire,
+  JobWire,
+  PermissionPresetWire,
   ProviderDraftWire,
   ProviderListItemWire,
   QuestionWire,
   SessionListItemWire,
   SessionLockOwnerWire,
+  SubagentWire,
   TranscriptState,
 } from '@dsh-cc/core'
 
@@ -36,6 +43,12 @@ export interface SessionPreview {
   cwd?: string
 }
 
+export interface AttachmentView {
+  status: 'loading' | 'ready' | 'error'
+  dataUrl?: string
+  error?: string
+}
+
 /** Renderer store. Live Desktop state is retained while a read-only DSH Web
  * session is being previewed, so returning never reloads or mutates the Agent. */
 class TranscriptStore {
@@ -53,6 +66,12 @@ class TranscriptStore {
   helpOpen = false
   sidebarOpen = true
   preview: SessionPreview | null = null
+  harnessCommands: HarnessCommandWire[] = []
+  permissionOptions: PermissionPresetWire[] = []
+  attachments = new Map<string, AttachmentView>()
+  jobs: JobWire[] = []
+  subagents: SubagentWire[] = []
+  subagentsError = ''
 
   sessions: SessionListItemWire[] = []
   sessionsTotal = 0
@@ -114,6 +133,11 @@ class TranscriptStore {
         this.liveState = createTranscriptState()
         this.state = this.liveState
         this.preview = null
+        this.harnessCommands = []
+        this.permissionOptions = []
+        this.jobs = []
+        this.subagents = []
+        this.subagentsError = ''
         this.status = 'idle'
         break
       case 'session/previewed': {
@@ -141,6 +165,24 @@ class TranscriptStore {
         if (envelope.event) applyTranscriptEvent(this.liveState, envelope.event)
         if (this.preview === null) this.state = this.liveState
         this.status = this.liveState.working ? 'working' : 'idle'
+        break
+      case 'tool/presentation':
+        if (envelope.sessionId === this.sessionId && typeof envelope.callId === 'string' && envelope.view) {
+          applyToolPresentation(this.liveState, envelope.callId, envelope.for === 'result' ? 'result' : 'call', envelope.view)
+          if (this.preview === null) this.state = this.liveState
+        }
+        break
+      case 'jobs/listed':
+        if (envelope.sessionId === this.sessionId) this.jobs = Array.isArray(envelope.items) ? envelope.items : []
+        break
+      case 'subagents/listed':
+        if (envelope.sessionId === this.sessionId) {
+          this.subagents = Array.isArray(envelope.items) ? envelope.items : []
+          this.subagentsError = ''
+        }
+        break
+      case 'subagents/list-error':
+        if (envelope.sessionId === this.sessionId) this.subagentsError = envelope.message ?? '子 Agent 目录读取失败'
         break
       case 'agent/status':
         if (envelope.status === 'running') this.status = 'working'
@@ -203,6 +245,34 @@ class TranscriptStore {
         this.providerSaveMessage = envelope.message ?? ''
         if (envelope.status === 'error') this.providersError = envelope.message ?? 'provider save failed'
         break
+      case 'commands/listed':
+        if (envelope.sessionId === this.sessionId) {
+          this.harnessCommands = Array.isArray(envelope.items) ? envelope.items : []
+        }
+        break
+      case 'permission/state':
+        if (envelope.sessionId === this.sessionId) {
+          this.permissionOptions = Array.isArray(envelope.options) ? envelope.options : []
+          if (typeof envelope.current === 'string') this.liveState.permission.preset = envelope.current
+          if (this.preview === null) this.state = this.liveState
+        }
+        break
+      case 'attachment/data':
+        if (typeof envelope.attachmentId === 'string' && typeof envelope.base64 === 'string' && typeof envelope.mediaType === 'string') {
+          this.attachments.set(envelope.attachmentId, {
+            status: 'ready',
+            dataUrl: `data:${envelope.mediaType};base64,${envelope.base64}`,
+          })
+        }
+        break
+      case 'attachment/read-error':
+        if (typeof envelope.attachmentId === 'string') {
+          this.attachments.set(envelope.attachmentId, { status: 'error', error: envelope.message ?? '图片读取失败' })
+        }
+        break
+      case 'send/rejected':
+        appendNoticeRow(this.preview === null ? this.liveState : this.state, `✗ 图片消息未发送：${envelope.message ?? '未知错误'}`)
+        break
       case 'error':
         this.fatalError = `[${envelope.where}] ${envelope.message}`
         this.status = 'error'
@@ -213,7 +283,7 @@ class TranscriptStore {
     this.changed()
   }
 
-  send = (text: string): void => window.dshcc.send(text)
+  send = (text: string, images?: ImageDraftWire[]): void => window.dshcc.send(text, images)
   cancel = (): void => window.dshcc.cancel()
   answerQuestion = (selected: string[], custom?: string): void => window.dshcc.answerQuestion(selected, custom)
   abortQuestion = (): void => window.dshcc.abortQuestion()
@@ -292,6 +362,27 @@ class TranscriptStore {
     window.dshcc.selectModel(crypto.randomUUID(), provider, model)
     this.providerOpen = false
     this.changed()
+  }
+
+  requestAttachment = (attachment: ImageAttachmentWire): void => {
+    if (this.attachments.has(attachment.attachmentId)) return
+    this.attachments.set(attachment.attachmentId, { status: 'loading' })
+    window.dshcc.readAttachment(crypto.randomUUID(), attachment)
+    this.changed()
+  }
+
+  openFile = async (path: string): Promise<void> => {
+    const result = await window.dshcc.openPath(path)
+    if (!result.ok) {
+      appendNoticeRow(this.state, `✗ 无法打开文件：${result.message}`)
+      this.changed()
+    }
+  }
+
+  chooseWorkspace = async (): Promise<void> => {
+    const result = await window.dshcc.chooseWorkspace()
+    if (!result.ok || !result.path) return
+    window.dshcc.createWorkspaceSession(crypto.randomUUID(), result.path)
   }
 }
 

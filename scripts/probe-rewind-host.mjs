@@ -22,7 +22,9 @@ import { SessionLockManager } from '../packages/host/lib/session-lock.js'
 const dshHome = mkdtempSync(path.join(tmpdir(), 'dsh-rewind-probe-'))
 process.env.DSH_HOME = dshHome
 process.env.DSH_CC_SESSION_ROOT = path.join(dshHome, 'sessions.sqlite')
-process.env.DEEPSEEK_API_KEY ??= 'sk-fake-rewind-probe-000000'
+// Always fake: this probe verifies persistence/fork semantics and must never
+// spend a caller's real API key or depend on network latency.
+process.env.DEEPSEEK_API_KEY = 'sk-fake-rewind-probe-000000'
 
 const { startHost } = await import(
   pathToFileURL(path.join(process.cwd(), 'packages', 'desktop', 'src', 'main', 'host-process.mjs')).href

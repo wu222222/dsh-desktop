@@ -7,7 +7,7 @@ declare global {
       /** Subscribe to host envelopes; returns an unsubscribe function. */
       onEvent(callback: (envelope: any) => void): () => void
       /** Send a user turn to the Agent Host. */
-      send(text: string): void
+      send(text: string, images?: import('@dsh-cc/core').ImageDraftWire[]): void
       /** Interrupt the running turn (keeps the staged inbox). */
       cancel(): void
       /** Answer the currently displayed question (option labels + optional text). */
@@ -28,6 +28,16 @@ declare global {
       addProvider(requestId: string, draft: import('@dsh-cc/core').ProviderDraftWire): void
       /** Select an active provider/model for the next Agent request. */
       selectModel(requestId: string, provider: string, model: string): void
+      /** Resolve a durable image reference through the official attachment store. */
+      readAttachment(requestId: string, attachment: import('@dsh-cc/core').ImageAttachmentWire): void
+      /** Open an exact successful tool-produced path through the main-process allowlist. */
+      openPath(path: string): Promise<{ ok: boolean; message: string }>
+      /** Save the selected session's exact event snapshot as JSON. */
+      exportSession(sessionId: string): Promise<{ ok: boolean; message: string }>
+      /** Open the native directory picker without exposing filesystem APIs. */
+      chooseWorkspace(): Promise<{ ok: boolean; path?: string; message: string }>
+      /** Create and atomically switch to a new session rooted at the selected directory. */
+      createWorkspaceSession(requestId: string, cwd: string): void
     }
   }
 }
