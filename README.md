@@ -12,7 +12,7 @@ Claude Code 级 **DeepSeek Harness 桌面客户端** —— 与 [dsh-cc-tui](htt
 
 ```
 Electron App
-├─ Main Process        窗口 / IPC 中继 / 生命周期（src/main）
+├─ Main Process        窗口 / 托盘 / 通知 / IPC 中继 / 生命周期（src/main）
 ├─ Utility Process     Agent Host：in-process boot 整棵 DSH cordis 树，
 │                      无 TTY、无 HTTP 端口（崩溃隔离，OOM 不拖垮 UI）
 │                      + Desktop-only 会话锁（attach/resume 前按 sessionId 加锁）
@@ -68,6 +68,12 @@ ModelSelection → 全部成功后才释放原会话锁。任一步失败都清�
 数据缺失显示未知。TPS 只用真实 output-token 增量 ÷ 生成耗时；推理、工具等待、
 审批等待不计时；流中没有实时 token 数据时显示 `tps —`，回合结束后才给出准确值。
 
+**托盘与通知**：托盘状态为「空闲 / 工作中 / 等待问卷 / 错误」；菜单含显示窗口、
+当前会话状态、新建会话、退出。窗口关闭默认仍退出，只有勾选「关闭到托盘」才隐藏。
+通知只在窗口隐藏或失焦时发送，每回合/每问卷去重；内容仅「回合完成 / 回合失败」或
+「模型正在等待你的回答」，不泄露提示词、回复、路径或工具输出。开发态与打包态使用
+不同的 AppUserModelID（`com.dshcc.desktop.dev` / `com.dshcc.desktop`）。
+
 ## 快速上手（Windows 优先）
 
 > 安装器请用 **pnpm**：DSH rc 线把兄弟包声明为 peerDependencies，
@@ -115,6 +121,9 @@ npm run probe:metrics-reducer     # 无窗口：usage 去重/上下文快照/TPS
 npm run probe:metrics-replay      # 无窗口：真实会话回放验证
 npm run probe:status-ui           # 无窗口：分段进度条 + TPS 渲染
 npm run probe:reducer-perf        # 无窗口：60k 事件性能预算
+npm run probe:lifecycle-state     # 无窗口：托盘状态/通知去重纯策略
+npm run probe:tray-lifecycle      # 无窗口：关闭到托盘/恢复/去重/清理
+npm run probe:main-smoke          # 无窗口：真实 main + Tray + Host 冒烟
 npm run probe:ui           # 无窗口：React 渲染器引导（CSP/加载/bridge）
 npm run probe:ui-render    # 无窗口：回放真实会话事件，断言 Markdown/思考/用户行已渲染
 
@@ -151,7 +160,7 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 ## 已知限制（M0→M2）
 
 - 会话锁只覆盖 **Desktop 实例之间**；TUI/Web 等其他客户端不在保护范围。
-- Electron 壳暂无托盘/自动更新/签名：M5。
+- 无开机启动、自动更新与签名：留到打包发布阶段。
 
 ## License
 
