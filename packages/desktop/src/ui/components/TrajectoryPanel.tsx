@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { SessionEventWire } from '@dsh-cc/core'
 import { store } from '../store'
 
@@ -97,6 +97,15 @@ export function TrajectoryPanel() {
 
   const visible = useMemo(() => filtered.slice(-visibleCount), [filtered, visibleCount])
   const sections = useMemo(() => buildSections(visible), [visible])
+
+  useEffect(() => {
+    if (!store.trajectoryOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') store.toggleTrajectory()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [store.trajectoryOpen])
 
   if (!store.trajectoryOpen) return null
 
