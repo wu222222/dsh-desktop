@@ -17,8 +17,16 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+// Keep this probe deterministic even when Electron's GPU process fails before
+// the imported production main module gets a chance to configure the app.
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch('disable-gpu')
+app.commandLine.appendSwitch('disable-gpu-compositing')
+app.commandLine.appendSwitch('in-process-gpu')
+
 const dshHome = mkdtempSync(path.join(tmpdir(), 'dsh-main-smoke-'))
 process.env.DSH_HOME = dshHome
+process.env.DSH_DESKTOP_USER_DATA = dshHome
 process.env.DSH_CC_SESSION_ROOT = path.join(dshHome, 'sessions.sqlite')
 process.env.DEEPSEEK_API_KEY ??= 'sk-fake-main-smoke-000000'
 

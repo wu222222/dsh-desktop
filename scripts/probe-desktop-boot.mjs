@@ -21,12 +21,21 @@
  * exit 0 = loop proven · 1 = early host exit · 3 = timeout.
  */
 import { app } from 'electron'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch('disable-gpu')
+app.commandLine.appendSwitch('disable-gpu-compositing')
+app.commandLine.appendSwitch('in-process-gpu')
+
 const realKey = process.env.DEEPSEEK_API_KEY !== undefined && process.env.DEEPSEEK_API_KEY !== ''
+const probeHome = mkdtempSync(join(tmpdir(), 'dsh-desktop-boot-'))
 process.env.DEEPSEEK_API_KEY ??= 'sk-fake-desktop-probe-000000'
-process.env.DSH_CC_SESSION_ROOT ??= join(tmpdir(), 'dsh-desktop-probe.sqlite')
+process.env.DSH_HOME = probeHome
+process.env.DSH_DESKTOP_USER_DATA = probeHome
+process.env.DSH_CC_SESSION_ROOT = join(probeHome, 'sessions.sqlite')
 
 console.log(
   `[probe] electron=${process.versions.electron} node=${process.versions.node} uv=${process.versions.uv} key=${realKey ? 'real' : 'fake'}`,
@@ -100,4 +109,3 @@ app.whenReady().then(() => {
     },
   })
 })
-

@@ -20,6 +20,26 @@ import { NativeSessionState } from './native-session-state.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
+// Do not share Electron's generic `%APPDATA%\\Electron` cache with unrelated
+// apps or older probes. A dedicated userData root also makes packaged/dev
+// instances predictable; tests can override it with DSH_DESKTOP_USER_DATA.
+app.setPath(
+  'userData',
+  process.env.DSH_DESKTOP_USER_DATA || path.join(app.getPath('appData'), 'dsh-cc-desktop'),
+)
+
+// Some Windows environments ship an Electron GPU process that cannot load
+// its native graphics dependency (exit code 0xC0000135). The conversation UI
+// does not require hardware acceleration, so keep startup deterministic by
+// disabling it by default. Set DSH_DESKTOP_GPU=1 to opt back in when the host
+// machine has a healthy Electron GPU stack.
+if (process.env.DSH_DESKTOP_GPU !== '1') {
+  app.disableHardwareAcceleration()
+  app.commandLine.appendSwitch('disable-gpu')
+  app.commandLine.appendSwitch('disable-gpu-compositing')
+  app.commandLine.appendSwitch('in-process-gpu')
+}
+
 // Stable AppUserModelID: separate dev vs packaged identities so Windows
 // notification/taskbar grouping never mixes development and release builds.
 app.setAppUserModelId(appUserModelId(app.isPackaged))

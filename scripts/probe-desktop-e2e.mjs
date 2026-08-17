@@ -15,9 +15,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { existsSync, mkdtempSync } from 'node:fs'
 
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch('disable-gpu')
+app.commandLine.appendSwitch('disable-gpu-compositing')
+app.commandLine.appendSwitch('in-process-gpu')
+
 process.env.DEEPSEEK_API_KEY ??= 'sk-fake-e2e-000000'
 const dshHome = mkdtempSync(path.join(tmpdir(), 'dsh-e2e-probe-'))
 process.env.DSH_HOME = dshHome
+process.env.DSH_DESKTOP_USER_DATA = dshHome
 process.env.DSH_CC_SESSION_ROOT = path.join(dshHome, 'sessions.sqlite')
 
 const here = path.dirname(fileURLToPath(import.meta.url))
