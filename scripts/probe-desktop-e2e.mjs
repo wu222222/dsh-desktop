@@ -45,16 +45,17 @@ let host
 let rendererReady = false
 let attached = false
 let sent = false
+let sendPending = false
 const errors = []
 
-function trySend() {
-  if (!rendererReady || !attached || sent) return
-  sent = true
+async function trySend() {
+  if (!rendererReady || !attached || sent || sendPending) return
+  sendPending = true
   console.log('[e2e] renderer ready + session attached — simulating typing + Enter')
   // Drive the real React controlled textarea: native value setter + input event,
   // then an Enter keydown (Composer sends on Enter without Shift).
-  win.webContents
-    .executeJavaScript(
+  try {
+    const result = await win.webContents.executeJavaScript(
       `(() => {
         const ta = document.querySelector('.composer textarea');
         if (!ta) return 'no-textarea';
@@ -65,7 +66,14 @@ function trySend() {
         return 'sent';
       })()`,
     )
-    .then((result) => console.log('[e2e] composer simulation:', result))
+    console.log('[e2e] composer simulation:', result)
+    if (result === 'sent') sent = true
+  } catch {
+    // React may still be committing the first render; retry below.
+  } finally {
+    sendPending = false
+  }
+  if (!sent && !win.isDestroyed()) setTimeout(trySend, 100)
 }
 
 function finish(code) {

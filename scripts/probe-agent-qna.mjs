@@ -75,6 +75,7 @@ let host
 let rendererReady = false
 let attached = false
 let sent = false
+let sendPending = false
 let done = false
 const errors = []
 const wireEvents = []
@@ -88,18 +89,27 @@ function finish(code, message) {
   setTimeout(() => app.exit(code), 1_500).unref()
 }
 
-function trySend() {
-  if (!rendererReady || !attached || sent) return
-  sent = true
-  win.webContents.executeJavaScript(`(() => {
-    const ta = document.querySelector('.composer textarea')
-    if (!ta) return 'no-textarea'
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
-    setter.call(ta, ${JSON.stringify(prompt)})
-    ta.dispatchEvent(new Event('input', { bubbles: true }))
-    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    return 'sent'
-  })()`).then((result) => console.log('[qna] composer:', result)).catch(() => {})
+async function trySend() {
+  if (!rendererReady || !attached || sent || sendPending || done) return
+  sendPending = true
+  try {
+    const result = await win.webContents.executeJavaScript(`(() => {
+      const ta = document.querySelector('.composer textarea')
+      if (!ta) return 'no-textarea'
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+      setter.call(ta, ${JSON.stringify(prompt)})
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      return 'sent'
+    })()`)
+    console.log('[qna] composer:', result)
+    if (result === 'sent') sent = true
+  } catch {
+    // React may still be committing the first render; retry below.
+  } finally {
+    sendPending = false
+  }
+  if (!sent && !done && win && !win.isDestroyed()) setTimeout(trySend, 100)
 }
 
 const timeout = setTimeout(() => finish(1, 'timeout waiting for a successful turn'), 45_000)
