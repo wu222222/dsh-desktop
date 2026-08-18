@@ -161,7 +161,7 @@ npm run probe:rewind-boundary     # 无窗口：闭合回合边界计算（无 A
 npm run probe:rewind-host         # 无窗口：fork 分支 + 原会话不变 + 锁流转
 npm run probe:rewind-ui           # 无窗口：用户行 ↶ 按钮 + 命令菜单
 npm run probe:metrics-reducer     # 无窗口：usage 去重/上下文快照/TPS 算法
-npm run probe:metrics-replay      # 无窗口：真实会话回放验证
+npm run probe:metrics-replay      # 无窗口：脱敏固定事件回放；加 -- <sessionId> 可诊断真实会话
 npm run probe:status-ui           # 无窗口：分段进度条 + TPS 渲染
 npm run probe:reducer-perf        # 无窗口：60k 事件性能预算
 npm run probe:lifecycle-state     # 无窗口：托盘状态/通知去重纯策略
@@ -174,7 +174,8 @@ npm run probe:ui-visual    # 隐藏窗口截图到系统临时目录，供视觉
 # 3. 验证脚本
 npm run check:native       # sqlite 后端 ABI（node:sqlite 内置，无原生绑定）
 npm run bench:ipc          # IPC 吞吐/延迟（burst + 100msg/s paced）
-node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 API）
+node scripts/replay-transcript.mjs   # 固定事件离线回放（不耗 API）
+node scripts/replay-transcript.mjs <sessionId> # 显式回放真实 SQLite 会话
 ```
 
 > **密钥卫生**：官方 DeepSeek 可从环境读取；模型面板添加的服务商密钥只交给 Harness
@@ -188,6 +189,7 @@ node scripts/replay-transcript.mjs   # 离线回放验证 core reducer（不耗 
 | `DEEPSEEK_API_KEY` | — | 必填（env / .env），不会交互索取 |
 | `DSH_CC_RESUME_SESSION` | — | 启动时 resume 指定的 Desktop 会话 |
 | `DSH_CC_SESSION_ROOT` | `~/.dsh-cc/sessions.sqlite` | Desktop 自有会话库路径 |
+| `DSH_CC_REPLAY_SESSION` | — | 两个离线回放脚本要诊断的真实会话 ID；未设置则使用脱敏固定事件 |
 | `DSH_CC_DESKTOP_JSONL` | — | `=1` 时将 Desktop 存储改为 JSONL（ABI 逃生门） |
 | `DSH_HOME` | `~/.dsh-cc-desktop` | Desktop profile / settings / credentials / 诊断目录 |
 | `DSH_WEB_SESSION_ROOT` | `~/.dsh/sessions` | 官方 DSH Web JSONL/Zstd 会话只读目录 |

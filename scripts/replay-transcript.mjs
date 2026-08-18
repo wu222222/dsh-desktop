@@ -1,96 +1,104 @@
 /**
- * Offline replay of the core transcript reducer against a REAL recorded
- * session from the shared SQLite store. Proves the wire→view-model derivation
- * without burning an API key or booting the tree.
+ * Offline replay of the core transcript reducer.
  *
- *   node scripts/replay-transcript.mjs [sessionId]
- *
- * Defaults to the latest session. Prints the derived rows/metrics/title and
- * runs a few hard assertions (text length, reasoning separation, injected
- * context filtered out, metrics sourced). Exits non-zero on failure.
+ * Default: deterministic anonymized fixture. Pass a session id (or set
+ * DSH_CC_REPLAY_SESSION) to inspect one real SQLite session without applying
+ * fixture-specific assumptions to it.
  */
-import { DatabaseSync } from 'node:sqlite'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
 import { createTranscriptState, foldTranscriptEvents } from '../packages/core/lib/transcript.js'
+import {
+  REPLAY_ASSISTANT_SENTINEL,
+  REPLAY_EXPECTED,
+  REPLAY_INJECTED_SENTINEL,
+  REPLAY_REASONING_SENTINEL,
+} from './fixtures/replay-session.mjs'
+import { deduplicatedUsage, loadReplaySource } from './replay-source.mjs'
 
-const dbPath = process.env.DSH_CC_SESSION_ROOT ?? join(homedir(), '.dsh-cc', 'sessions.sqlite')
-const db = new DatabaseSync(dbPath, { readOnly: true })
-
-let sessionId = process.argv[2]
-if (!sessionId) {
-  const latest = db.prepare('select id from sessions order by created_at desc limit 1').get()
-  if (!latest) {
-    console.error('no sessions in store — run a headless/desktop turn first')
-    process.exit(2)
-  }
-  sessionId = latest.id
+let source
+try {
+  source = loadReplaySource()
+} catch (error) {
+  console.error(`[replay] ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(2)
 }
-console.log(`replaying session ${sessionId} from ${dbPath}\n`)
 
-const records = db
-  .prepare('select type, seq, time, data from events where session_id = ? order by seq')
-  .all(sessionId)
-
-const wires = records.map((r) => ({
-  type: r.type,
-  seq: r.seq,
-  time: r.time,
-  data: JSON.parse(r.data),
-}))
-console.log(`events: ${wires.length}\n`)
+console.log(`replaying session ${source.sessionId} from ${source.label}`)
+console.log(`events: ${source.events.length}\n`)
 
 const state = createTranscriptState()
-foldTranscriptEvents(state, wires)
+foldTranscriptEvents(state, source.events)
 
-// ── render the derived view-model ──
 for (const row of state.rows) {
   const label = row.kind.toUpperCase().padEnd(9)
   const stream = row.streaming ? ' (streaming)' : ''
   let body = row.text
   if (row.kind === 'tool' && row.tool) {
-    body = `${row.tool.name}[${row.tool.status}] args=${row.tool.argsText}${row.tool.resultText ? ' → ' + row.tool.resultText : ''}${row.tool.errorText ? ' ERR ' + row.tool.errorText : ''}`
+    body = `${row.tool.name}[${row.tool.status}] args=${row.tool.argsText}${row.tool.resultText ? ` → ${row.tool.resultText}` : ''}${row.tool.errorText ? ` ERR ${row.tool.errorText}` : ''}`
   }
   const flat = body.replace(/\s+/g, ' ').trim()
-  console.log(`${label}${stream} ${flat.length > 120 ? flat.slice(0, 120) + '…' : flat}`)
+  console.log(`${label}${stream} ${flat.length > 120 ? `${flat.slice(0, 120)}…` : flat}`)
 }
+
 console.log('\n── metrics ──')
-console.log(
-  `model=${state.metrics.model ?? '-'} provider=${state.metrics.provider ?? '-'} effort=${state.metrics.reasoningEffort ?? '-'}`,
-)
-console.log(
-  `contextWindow=${state.metrics.contextWindow ?? '-'} totalIn=${state.metrics.totalInputTokens} totalOut=${state.metrics.totalOutputTokens}`,
-)
+console.log(`model=${state.metrics.model ?? '-'} provider=${state.metrics.provider ?? '-'} effort=${state.metrics.reasoningEffort ?? '-'}`)
+console.log(`contextWindow=${state.metrics.contextWindow ?? '-'} totalIn=${state.metrics.totalInputTokens} totalOut=${state.metrics.totalOutputTokens}`)
 if (state.metrics.lastUsage) console.log(`lastUsage=${JSON.stringify(state.metrics.lastUsage)}`)
 console.log(`title=${state.title ?? '-'} working=${state.working} error=${state.error ?? '-'}`)
 
-// ── assertions ──
-const assistantRows = state.rows.filter((r) => r.kind === 'assistant')
-const reasoningRows = state.rows.filter((r) => r.kind === 'reasoning')
-const userRows = state.rows.filter((r) => r.kind === 'user')
-const assistantText = assistantRows.map((r) => r.text).join('')
+const assistantRows = state.rows.filter((row) => row.kind === 'assistant')
+const reasoningRows = state.rows.filter((row) => row.kind === 'reasoning')
+const userRows = state.rows.filter((row) => row.kind === 'user')
+const assistantText = assistantRows.map((row) => row.text).join('')
+const reasoningText = reasoningRows.map((row) => row.text).join('')
+const userText = userRows.map((row) => row.text).join('\n')
+const deduped = deduplicatedUsage(source.events)
 
 let failures = 0
 function check(name, cond) {
   console.log(`\n[${cond ? 'PASS' : 'FAIL'}] ${name}`)
   if (!cond) failures++
 }
-check('derived at least one assistant row', assistantRows.length > 0)
-check('assistant text non-trivial (>200 chars)', assistantText.length > 200)
-check('reasoning separated into its own row(s)', reasoningRows.length > 0)
-check(
-  'reasoning text NOT mixed into assistant text',
-  !/The user is asking/.test(assistantText),
-)
-check('at least one human user row', userRows.length >= 1)
-check(
-  'injected context NOT rendered as user rows',
-  userRows.every((r) => !/Current runtime context/i.test(r.text)),
-)
-check('model sourced from request/header', typeof state.metrics.model === 'string' && state.metrics.model !== '')
-check('contextWindow sourced from request/context', typeof state.metrics.contextWindow === 'number' && state.metrics.contextWindow > 0)
-check('token usage accumulated', state.metrics.totalOutputTokens > 0)
-check('no row left stuck streaming after replay', state.rows.every((r) => !r.streaming))
+
+check('replay loaded at least one event', source.events.length > 0)
+check('usage totals equal unique turn/step observations',
+  state.metrics.totalInputTokens === deduped.inputTokens
+  && state.metrics.totalOutputTokens === deduped.outputTokens)
+
+if (source.mode === 'fixture') {
+  check('fixture assistant answer is rendered', assistantText.includes(REPLAY_ASSISTANT_SENTINEL))
+  check('fixture reasoning is separated',
+    reasoningText.includes(REPLAY_REASONING_SENTINEL)
+    && !assistantText.includes(REPLAY_REASONING_SENTINEL))
+  check('plugin-injected context is filtered from user rows', !userText.includes(REPLAY_INJECTED_SENTINEL))
+  check('fixture model/provider are sourced from request metadata',
+    state.metrics.model === REPLAY_EXPECTED.model && state.metrics.provider === REPLAY_EXPECTED.provider)
+  check('fixture context window is sourced from request/context',
+    state.metrics.contextWindow === REPLAY_EXPECTED.contextWindow)
+  check('fixture usage pair is accumulated once',
+    state.metrics.totalInputTokens === REPLAY_EXPECTED.inputTokens
+    && state.metrics.totalOutputTokens === REPLAY_EXPECTED.outputTokens)
+} else {
+  const hasDirectUser = source.events.some((event) => event.type === 'user/message'
+    && (event.data?.source?.kind === undefined || event.data.source.kind === 'user'))
+  const hasAssistant = source.events.some((event) => event.type === 'assistant/message'
+    || (event.type === 'assistant/chunk' && event.data?.chunk?.type === 'text-delta'))
+  const hasReasoning = source.events.some((event) => event.type === 'assistant/chunk'
+    && event.data?.chunk?.type === 'reasoning-delta')
+  if (hasDirectUser) check('real direct-user events derive user rows', userRows.length > 0)
+  if (hasAssistant) check('real assistant events derive assistant rows', assistantRows.length > 0)
+  if (hasReasoning) check('real reasoning events derive separate reasoning rows', reasoningRows.length > 0)
+
+  const lastContext = [...source.events].reverse().find((event) => event.type === 'request/context'
+    && typeof event.data?.contextWindow === 'number')
+  if (lastContext) check('real context window matches the latest request/context',
+    state.metrics.contextWindow === lastContext.data.contextWindow)
+}
+
+const lastTurnStart = source.events.findLastIndex((event) => event.type === 'turn/start')
+const lastTurnEnd = source.events.findLastIndex((event) => event.type === 'turn/end')
+if (lastTurnStart < 0 || lastTurnEnd > lastTurnStart) {
+  check('closed replay leaves no row streaming', state.rows.every((row) => !row.streaming))
+}
 
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`}`)
 process.exit(failures === 0 ? 0 : 1)

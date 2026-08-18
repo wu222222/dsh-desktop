@@ -76,7 +76,8 @@ app.whenReady().then(() => {
             panelText: panel ? panel.textContent : '',
             composerDisabled: textarea ? textarea.disabled : null,
             hasRetry: !!retry,
-            status: document.querySelector('.pill')?.textContent ?? '',
+            status: document.querySelector('.status-pill')?.textContent ?? '',
+            statusLocked: document.querySelector('.status-pill')?.classList.contains('status-locked') ?? false,
           };
         })()`)
         console.log('[lock-ui] DOM report:', JSON.stringify(report))
@@ -87,7 +88,8 @@ app.whenReady().then(() => {
           report.panelText.includes('owner-instance-1') &&
           report.composerDisabled === true &&
           report.hasRetry &&
-          report.status === 'locked' &&
+          report.status === '会话占用' &&
+          report.statusLocked &&
           errors.length === 0
         console.log(ok ? '[lock-ui] PASS' : '[lock-ui] FAIL')
         app.exit(ok ? 0 : 1)
